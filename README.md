@@ -33,7 +33,7 @@ Contract evaluates it, and none absorbs the other two
 (`repository-model.md` section 5).
 
 **Xmip's expression language is not here.** It is a capability of its
-own, [xmip-core-expression](https://github.com/IlleNilsson/xmip-core-expression),
+own, [xmip-core-expression](https://github.com/xmip-io/xmip-core-expression),
 whose parser walks this crate's `cursor` as FHIRPath's does; it depends on
 path, and path never on it (ADR-0066, amendment 2026-11-28).
 
