@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "reads the content a Party sent: a length or offset that does not fit is \
+                  refused, never a panic; a test indexes what it checked, and its panic is \
+                  its failure"
+    )
+)]
 
 // What every technology of this capability shares, held here rather than
 // copied into each (ADR-0044): the language a technology implements and the
@@ -149,7 +159,7 @@ impl PathEngine {
     }
 
     /// The languages loaded, in the order they were given.
-    pub fn languages(&self) -> impl Iterator<Item = &'static str> + '_ {
+    pub fn languages(&self) -> impl Iterator<Item = &'static str> {
         self.languages.iter().map(|language| language.language())
     }
 

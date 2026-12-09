@@ -78,6 +78,11 @@ impl<'s> Content<'s> {
     /// The Stream is not in the form `T`; the same refusal every time. A
     /// Stream that could not be read is not kept as a refusal: the next call
     /// reads it again.
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "a downcast refused gives back only the form, which says nothing the \
+                  refusal does not"
+    )]
     pub fn form<T: Form>(&self) -> Result<Rc<T>, ContractError> {
         let kind = TypeId::of::<T>();
         let known = self
@@ -198,7 +203,12 @@ mod tests {
     #[test]
     fn a_stream_that_cannot_be_read_says_so_and_is_read_again() {
         let gone = std::sync::Arc::new(Gone(AtomicUsize::new(0)));
-        let stream = Stream::kept(StreamId::new(3), 4, None, gone.clone());
+        let stream = Stream::kept(
+            StreamId::new(3),
+            4,
+            None,
+            std::sync::Arc::<Gone>::clone(&gone),
+        );
         let content = Content::of(&stream);
         let refused = content.text().expect_err("a Stream gone should not read");
         assert!(refused.message.contains("no chunk"), "{refused}");
