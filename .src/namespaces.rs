@@ -92,7 +92,10 @@ mod tests {
             [("o", "urn:example:order")]
         );
         assert_eq!(
-            bound.unused_by("jsonpath").expect_err("refused").message,
+            bound
+                .unused_by("jsonpath")
+                .expect_err("a bound prefix should be refused")
+                .message,
             "jsonpath has no namespaces, and the path binds o"
         );
         assert!(Namespaces::new().unused_by("jsonpath").is_ok());

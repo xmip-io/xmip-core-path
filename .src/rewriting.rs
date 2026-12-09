@@ -7,6 +7,7 @@
 
 use contract::ContractError;
 use std::any::Any;
+use std::fmt;
 use stream::Stream;
 use xcore::StreamId;
 
@@ -96,7 +97,7 @@ impl Rewriting {
             Some(open) => self.written(open),
             None => Ok(Stream::new(
                 self.id,
-                self.source.load()?.to_vec(),
+                self.source.load()?,
                 self.source.media_type().map(str::to_string),
             )),
         }
@@ -109,6 +110,16 @@ impl Rewriting {
             .unwrap_or_else(|| open.media_type())
             .to_string();
         Ok(Stream::new(self.id, open.close()?, Some(media_type)))
+    }
+}
+
+impl fmt::Debug for Rewriting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Rewriting")
+            .field("id", &self.id)
+            .field("source", &self.source)
+            .field("open", &self.open.as_ref().map(|open| open.media_type()))
+            .finish()
     }
 }
 
@@ -144,26 +155,40 @@ mod tests {
     fn nothing_written_is_the_source_under_the_new_id() {
         let finished = Rewriting::of(&stream("a", Some("text/csv")), StreamId::new(2))
             .finish()
-            .expect("finishes");
+            .expect("the rewriting should finish");
         assert_eq!(finished.id(), StreamId::new(2));
-        assert_eq!(finished.load().expect("held"), b"a");
+        assert_eq!(
+            finished.load().expect("the new Stream should be held"),
+            b"a"
+        );
         assert_eq!(finished.media_type(), Some("text/csv"));
     }
 
     #[test]
     fn writes_in_one_form_share_it_and_another_form_sees_them() {
         let mut rewriting = Rewriting::of(&stream(r#"{"a":"x"}"#, None), StreamId::new(3));
-        rewriting.form_mut::<Value>().expect("json")["a"] = Value::from("y");
-        rewriting.form_mut::<Value>().expect("json")["b"] = Value::from(1);
-        let text = rewriting.form_mut::<String>().expect("text");
+        rewriting
+            .form_mut::<Value>()
+            .expect("the content should open as JSON")["a"] = Value::from("y");
+        rewriting
+            .form_mut::<Value>()
+            .expect("the content should open as JSON")["b"] = Value::from(1);
+        let text = rewriting
+            .form_mut::<String>()
+            .expect("the content should open as text");
         assert_eq!(text, r#"{"a":"y","b":1}"#);
         text.push(' ');
         assert_eq!(
-            rewriting.form_mut::<Value>().expect("json again")["a"],
+            rewriting
+                .form_mut::<Value>()
+                .expect("the text should open as JSON again")["a"],
             Value::from("y")
         );
-        let finished = rewriting.finish().expect("finishes");
-        assert_eq!(finished.load().expect("held"), br#"{"a":"y","b":1}"#);
+        let finished = rewriting.finish().expect("the rewriting should finish");
+        assert_eq!(
+            finished.load().expect("the new Stream should be held"),
+            br#"{"a":"y","b":1}"#
+        );
         assert_eq!(finished.media_type(), Some("application/json"));
     }
 

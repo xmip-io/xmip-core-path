@@ -8,6 +8,7 @@ use contract::ContractError;
 use std::fmt::Debug;
 
 /// A cursor over a language's tokens.
+#[derive(Debug)]
 pub struct Cursor<'a, T> {
     language: &'static str,
     tokens: &'a [T],
@@ -81,8 +82,8 @@ mod tests {
         assert_eq!(cursor.peek(), Some(&'a'));
         assert_eq!(cursor.peek_at(1), Some(&'b'));
         assert_eq!(cursor.take(), Some(&'a'));
-        cursor.expect(&'b').expect("b");
-        let refused = cursor.expect(&'x').expect_err("c is not x");
+        cursor.expect(&'b').expect("the next token should be b");
+        let refused = cursor.expect(&'x').expect_err("c should not be taken as x");
         assert_eq!(refused.message, "letters: expected 'x', found Some('c')");
         assert_eq!(cursor.take(), None);
         assert_eq!(cursor.peek(), None);
@@ -94,7 +95,9 @@ mod tests {
         let mut cursor = Cursor::new("numbers", &tokens);
         cursor.advance(5);
         assert_eq!(cursor.take(), None);
-        let refused = cursor.expect(&1).expect_err("nothing left");
+        let refused = cursor
+            .expect(&1)
+            .expect_err("a cursor at its end should refuse");
         assert_eq!(refused.message, "numbers: expected 1, found None");
     }
 }

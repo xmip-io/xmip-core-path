@@ -8,6 +8,7 @@
 use crate::{Editable, Form};
 use contract::ContractError;
 use serde_json::Value;
+use std::borrow::Cow;
 use stream::Stream;
 use xcore::ScalarValue;
 
@@ -73,10 +74,15 @@ pub fn from_scalar(value: ScalarValue) -> Result<Value, ContractError> {
     })
 }
 
-/// One RFC 6901 reference token, unescaped: `~1` is `/`, `~0` is `~`.
+/// One RFC 6901 reference token, unescaped: `~1` is `/`, `~0` is `~`; a
+/// token with no `~` is itself.
 #[must_use]
-pub fn unescape(token: &str) -> String {
-    token.replace("~1", "/").replace("~0", "~")
+pub fn unescape(token: &str) -> Cow<'_, str> {
+    if token.contains('~') {
+        Cow::Owned(token.replace("~1", "/").replace("~0", "~"))
+    } else {
+        Cow::Borrowed(token)
+    }
 }
 
 /// Set `replacement` at `pointer` in `document`: the value there is replaced,
@@ -100,7 +106,7 @@ pub fn set_at_pointer(
         .ok_or_else(|| ContractError::new(format!("{pointer:?} is not a JSON pointer")))?;
     match document.pointer_mut(parent) {
         Some(Value::Object(members)) => {
-            members.insert(unescape(key), replacement);
+            members.insert(unescape(key).into_owned(), replacement);
             Ok(())
         }
         _ => Err(ContractError::new(format!(
@@ -123,17 +129,17 @@ mod tests {
     fn a_json_stream_parses_once_into_one_value_and_other_bytes_are_refused() {
         let order = stream(r#"{"a":1}"#);
         let content = Content::of(&order);
-        let first = content.form::<Value>().expect("json");
+        let first = content.form::<Value>().expect("the Stream should be JSON");
         assert_eq!(first["a"], 1);
         assert!(std::rc::Rc::ptr_eq(
             &first,
-            &content.form::<Value>().expect("json")
+            &content.form::<Value>().expect("the Stream should be JSON")
         ));
         let broken = stream("{");
         assert!(
             Content::of(&broken)
                 .form::<Value>()
-                .expect_err("not JSON")
+                .expect_err("bytes that are not JSON should be refused")
                 .message
                 .starts_with("not valid JSON")
         );
@@ -142,30 +148,35 @@ mod tests {
     #[test]
     fn a_rewrite_finishes_as_a_json_stream_under_the_id_it_was_given() {
         let mut rewriting = Rewriting::of(&stream(r#"{"a":1}"#), StreamId::new(7));
-        rewriting.form_mut::<Value>().expect("json")["a"] = Value::from(2);
-        let finished = rewriting.finish().expect("stream");
+        rewriting
+            .form_mut::<Value>()
+            .expect("the Stream should be JSON")["a"] = Value::from(2);
+        let finished = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(finished.id(), StreamId::new(7));
-        assert_eq!(finished.load().expect("held"), br#"{"a":2}"#);
+        assert_eq!(
+            finished.load().expect("the new Stream should be held"),
+            br#"{"a":2}"#
+        );
         assert_eq!(finished.media_type(), Some("application/json"));
     }
 
     #[test]
     fn scalars_cross_both_ways_and_structure_and_binary_are_refused() {
         assert_eq!(
-            scalar(&Value::from(2.5), "x").expect("decimal"),
+            scalar(&Value::from(2.5), "x").expect("a decimal should be a scalar"),
             ScalarValue::Decimal(2.5)
         );
         assert_eq!(
-            scalar(&Value::from("t"), "x").expect("text"),
+            scalar(&Value::from("t"), "x").expect("text should be a scalar"),
             ScalarValue::Text("t".into())
         );
         assert!(scalar(&serde_json::json!([1]), "x").is_err());
         assert_eq!(
-            from_scalar(ScalarValue::Integer(3)).expect("integer"),
+            from_scalar(ScalarValue::Integer(3)).expect("an integer should have a JSON form"),
             Value::from(3)
         );
         assert_eq!(
-            from_scalar(ScalarValue::Decimal(f64::NAN)).expect("nan"),
+            from_scalar(ScalarValue::Decimal(f64::NAN)).expect("NaN should have a JSON form"),
             Value::Null
         );
         assert!(from_scalar(ScalarValue::Binary(vec![1])).is_err());
@@ -174,8 +185,10 @@ mod tests {
     #[test]
     fn a_pointer_write_replaces_or_adds_a_member_and_refuses_nowhere() {
         let mut document = serde_json::json!({"a": {"b": 1}, "list": [1]});
-        set_at_pointer(&mut document, "/a/b", Value::from(2)).expect("replaces");
-        set_at_pointer(&mut document, "/a/c~1d~0e", Value::from(3)).expect("adds");
+        set_at_pointer(&mut document, "/a/b", Value::from(2))
+            .expect("the value should be replaced");
+        set_at_pointer(&mut document, "/a/c~1d~0e", Value::from(3))
+            .expect("the member should be added");
         assert_eq!(document["a"], serde_json::json!({"b": 2, "c/d~e": 3}));
         assert!(set_at_pointer(&mut document, "/list/5", Value::Null).is_err());
         assert!(set_at_pointer(&mut document, "/nowhere/deep", Value::Null).is_err());
