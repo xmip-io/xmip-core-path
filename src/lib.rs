@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "reads the content a Party sent: a length or offset that does not fit is \
+                  refused, never a panic; a test indexes what it checked, and its panic is \
+                  its failure"
+    )
+)]
 
 //! The regular-expression path technology — a technology of `xmip-core-path`.
 //!
@@ -63,7 +73,8 @@ impl CompiledExpression for Compiled {
         Ok(self
             .pattern
             .find(text)
-            .map(|range| ScalarValue::Text(text[range].to_string())))
+            .and_then(|range| text.get(range))
+            .map(|found| ScalarValue::Text(found.to_string())))
     }
 
     /// Replace the span the pattern names in the current text with the

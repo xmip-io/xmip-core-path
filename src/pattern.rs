@@ -20,8 +20,9 @@ impl Pattern {
     /// The pattern is not valid `regex` syntax, or the named group is not
     /// defined in it.
     pub fn parse(expression: &str) -> Result<Self, ContractError> {
-        let (pattern, group) = match split_group(expression) {
-            Some(at) => (&expression[..at], Some(expression[at + 1..].to_string())),
+        let split = split_group(expression).and_then(|at| expression.split_at_checked(at));
+        let (pattern, group) = match split {
+            Some((pattern, named)) => (pattern, Some(named.trim_prefix('#').to_string())),
             None => (expression, None),
         };
         let regex = Regex::new(pattern).map_err(|error| ContractError {
