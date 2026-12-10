@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "reads the content a Party sent: a length or offset that does not fit is \
+                  refused, never a panic; a test indexes what it checked, and its panic is \
+                  its failure"
+    )
+)]
 
 //! The regular-expression path technology — a technology of `xmip-core-path`.
 //!
@@ -30,6 +40,7 @@ use path::{CompiledExpression, Content, Namespaces, PathLanguage, Rewriting};
 use xcore::ScalarValue;
 
 /// The language `regex`.
+#[derive(Debug)]
 pub struct RegexLanguage;
 
 impl PathLanguage for RegexLanguage {
@@ -62,7 +73,8 @@ impl CompiledExpression for Compiled {
         Ok(self
             .pattern
             .find(text)
-            .map(|range| ScalarValue::Text(text[range].to_string())))
+            .and_then(|range| text.get(range))
+            .map(|found| ScalarValue::Text(found.to_string())))
     }
 
     /// Replace the span the pattern names in the current text with the
@@ -103,18 +115,18 @@ mod tests {
         let content = Content::of(&record);
         let read = |p: &str| compiled(p)?.read(&content);
         assert_eq!(
-            read(r"[A-Z]+\|").expect("reads"),
+            read(r"[A-Z]+\|").expect("the pattern should read"),
             Some(ScalarValue::Text("MSH|".into()))
         );
         assert_eq!(
-            read(r"ORDER=(\w+);").expect("reads"),
+            read(r"ORDER=(\w+);").expect("the pattern should read"),
             Some(ScalarValue::Text("A1".into()))
         );
         assert_eq!(
-            read(r"(?<key>STATUS)=(?<state>\w+)#state").expect("reads"),
+            read(r"(?<key>STATUS)=(?<state>\w+)#state").expect("the pattern should read"),
             Some(ScalarValue::Text("open".into()))
         );
-        assert_eq!(read(r"PRICE=(\d+)").expect("reads"), None);
+        assert_eq!(read(r"PRICE=(\d+)").expect("the pattern should read"), None);
         assert!(read(r"(broken").is_err());
         assert!(read(r"(?<a>x)#nope").is_err());
     }
@@ -124,17 +136,18 @@ mod tests {
         let mut rewriting = Rewriting::of(&stream(RECORD), StreamId::new(2));
         let mut write =
             |p: &str, v: ScalarValue| compiled(p).and_then(|c| c.write(&mut rewriting, v));
-        write(r"STATUS=(\w+)", ScalarValue::Text("closed".into())).expect("writes");
-        write(r"QTY=(?<n>\d+)#n", ScalarValue::Integer(30)).expect("writes");
-        write(r"\|LAB\|", ScalarValue::Bool(true)).expect("writes");
+        write(r"STATUS=(\w+)", ScalarValue::Text("closed".into()))
+            .expect("the pattern should write");
+        write(r"QTY=(?<n>\d+)#n", ScalarValue::Integer(30)).expect("the pattern should write");
+        write(r"\|LAB\|", ScalarValue::Bool(true)).expect("the pattern should write");
         assert!(write(r"PRICE=(\d+)", ScalarValue::Integer(1)).is_err());
         assert!(write(r"QTY=(\d+)", ScalarValue::Null).is_err());
         assert!(write(r"QTY=(\d+)", ScalarValue::Binary(vec![1])).is_err());
-        let out = rewriting.finish().expect("finishes");
+        let out = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(out.id(), StreamId::new(2));
         assert_eq!(out.media_type(), Some("text/plain"));
         assert_eq!(
-            out.load().expect("held"),
+            out.load().expect("the new Stream should be held"),
             b"MSH|^~\\&trueORDER=A1;STATUS=closed;QTY=30\r\n"
         );
     }
@@ -142,7 +155,7 @@ mod tests {
     #[test]
     fn a_stream_that_is_not_text_is_refused() {
         let bytes = Stream::new(StreamId::new(1), vec![0xff, 0xfe, b'a'], None);
-        let any = compiled(".").expect("compiles");
+        let any = compiled(".").expect("the pattern should compile");
         assert!(any.read(&Content::of(&bytes)).is_err());
         assert!(
             any.write(

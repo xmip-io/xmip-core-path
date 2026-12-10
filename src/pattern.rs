@@ -6,6 +6,7 @@ use regex::Regex;
 use std::ops::Range;
 
 /// A compiled expression: the pattern and which part of a match it names.
+#[derive(Debug)]
 pub struct Pattern {
     regex: Regex,
     group: Option<String>,
@@ -19,8 +20,9 @@ impl Pattern {
     /// The pattern is not valid `regex` syntax, or the named group is not
     /// defined in it.
     pub fn parse(expression: &str) -> Result<Self, ContractError> {
-        let (pattern, group) = match split_group(expression) {
-            Some(at) => (&expression[..at], Some(expression[at + 1..].to_string())),
+        let split = split_group(expression).and_then(|at| expression.split_at_checked(at));
+        let (pattern, group) = match split {
+            Some((pattern, named)) => (pattern, Some(named.trim_prefix('#').to_string())),
             None => (expression, None),
         };
         let regex = Regex::new(pattern).map_err(|error| ContractError {
@@ -43,11 +45,11 @@ impl Pattern {
     /// expression names took no part in the match.
     #[must_use]
     pub fn find(&self, text: &str) -> Option<Range<usize>> {
-        let captures = self.regex.captures(text)?;
+        // The whole match is found without the groups' captures.
         let found = match &self.group {
-            Some(name) => captures.name(name),
-            None if self.regex.captures_len() > 1 => captures.get(1),
-            None => captures.get(0),
+            Some(name) => self.regex.captures(text)?.name(name),
+            None if self.regex.captures_len() > 1 => self.regex.captures(text)?.get(1),
+            None => self.regex.find(text),
         };
         found.map(|matched| matched.range())
     }
@@ -81,22 +83,23 @@ mod tests {
 
     #[test]
     fn a_bare_pattern_names_its_whole_first_match() {
-        let pattern = Pattern::parse(r"\d+").expect("compiles");
+        let pattern = Pattern::parse(r"\d+").expect("the pattern should compile");
         assert_eq!(pattern.find("order 42 of 7"), Some(6..8));
         assert_eq!(pattern.find("none"), None);
     }
 
     #[test]
     fn the_first_capture_group_narrows_the_match() {
-        let pattern = Pattern::parse(r"id=(\w+);").expect("compiles");
+        let pattern = Pattern::parse(r"id=(\w+);").expect("the pattern should compile");
         assert_eq!(pattern.find("x id=A1; y"), Some(5..7));
     }
 
     #[test]
     fn a_named_group_is_picked_after_the_hash() {
-        let pattern = Pattern::parse(r"(?<key>\w+)=(?<value>\w+)#value").expect("compiles");
+        let pattern =
+            Pattern::parse(r"(?<key>\w+)=(?<value>\w+)#value").expect("the pattern should compile");
         assert_eq!(pattern.find("ref=R7"), Some(4..6));
-        let optional = Pattern::parse(r"(?<a>x)?(?<b>y)#a").expect("compiles");
+        let optional = Pattern::parse(r"(?<a>x)?(?<b>y)#a").expect("the pattern should compile");
         assert_eq!(optional.find("y"), None);
     }
 
@@ -106,7 +109,7 @@ mod tests {
         assert_eq!(split_group(r"a[#]b"), None);
         assert_eq!(split_group(r"a\\#b"), Some(3));
         assert_eq!(split_group(r"(?<n>\w)#n"), Some(8));
-        let literal = Pattern::parse(r"item\#(\d+)").expect("compiles");
+        let literal = Pattern::parse(r"item\#(\d+)").expect("the pattern should compile");
         assert_eq!(literal.find("item#12"), Some(5..7));
     }
 
