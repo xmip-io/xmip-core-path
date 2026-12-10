@@ -9,6 +9,7 @@
 use contract::ContractError;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
+use std::fmt;
 use std::rc::Rc;
 use stream::Stream;
 
@@ -77,6 +78,11 @@ impl<'s> Content<'s> {
     /// The Stream is not in the form `T`; the same refusal every time. A
     /// Stream that could not be read is not kept as a refusal: the next call
     /// reads it again.
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "a downcast refused gives back only the form, which says nothing the \
+                  refusal does not"
+    )]
     pub fn form<T: Form>(&self) -> Result<Rc<T>, ContractError> {
         let kind = TypeId::of::<T>();
         let known = self
@@ -85,24 +91,29 @@ impl<'s> Content<'s> {
             .iter()
             .find(|parsed| parsed.kind == kind)
             .map(|parsed| parsed.form.clone());
-        let form = match known {
-            Some(form) => form,
-            None => {
-                let form = T::parse(self.stream)
-                    .map(|parsed| Rc::new(parsed) as Rc<dyn Any>)
-                    .map_err(|refused| refused.message);
-                if form.is_ok() || self.stream.unread().is_none() {
-                    self.forms.borrow_mut().push(Parsed {
-                        kind,
-                        form: form.clone(),
-                    });
-                }
-                form
+        let form = known.unwrap_or_else(|| {
+            let form = T::parse(self.stream)
+                .map(|parsed| Rc::new(parsed) as Rc<dyn Any>)
+                .map_err(|refused| refused.message);
+            if form.is_ok() || self.stream.unread().is_none() {
+                self.forms.borrow_mut().push(Parsed {
+                    kind,
+                    form: form.clone(),
+                });
             }
-        };
+            form
+        });
         form.map_err(ContractError::new)?
             .downcast::<T>()
             .map_err(|_| ContractError::new("a parsed form is kept under another type"))
+    }
+}
+
+impl fmt::Debug for Content<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Content")
+            .field("stream", self.stream)
+            .finish_non_exhaustive()
     }
 }
 
@@ -132,7 +143,10 @@ mod tests {
         let stream = Stream::new(StreamId::new(1), b"abc".to_vec(), None);
         let content = Content::of(&stream);
         for _ in 0..100 {
-            assert_eq!(content.form::<Length>().expect("parses").0, 3);
+            assert_eq!(
+                content.form::<Length>().expect("the form should parse").0,
+                3
+            );
         }
         let empty = Stream::new(StreamId::new(2), Vec::new(), None);
         let nothing = Content::of(&empty);
@@ -143,19 +157,24 @@ mod tests {
             );
         }
         assert_eq!(PARSED.load(Ordering::Relaxed), 2);
-        assert!(std::ptr::eq(content.stream(), &stream));
+        assert!(std::ptr::eq(content.stream(), &raw const stream));
     }
 
     #[test]
     fn text_is_borrowed_from_the_stream_and_bytes_that_are_not_text_are_refused() {
         let stream = Stream::new(StreamId::new(1), b"order".to_vec(), None);
-        let text = Content::of(&stream).text().expect("text");
-        assert!(std::ptr::eq(text, stream.text().expect("text")));
+        let text = Content::of(&stream)
+            .text()
+            .expect("the content should be text");
+        assert!(std::ptr::eq(
+            text,
+            stream.text().expect("the Stream should be text")
+        ));
         let bytes = Stream::new(StreamId::new(1), vec![0xff, 0xfe], None);
         assert!(
             Content::of(&bytes)
                 .text()
-                .expect_err("not UTF-8")
+                .expect_err("bytes that are not UTF-8 should be refused")
                 .message
                 .starts_with("not UTF-8 text")
         );
@@ -184,9 +203,14 @@ mod tests {
     #[test]
     fn a_stream_that_cannot_be_read_says_so_and_is_read_again() {
         let gone = std::sync::Arc::new(Gone(AtomicUsize::new(0)));
-        let stream = Stream::kept(StreamId::new(3), 4, None, gone.clone());
+        let stream = Stream::kept(
+            StreamId::new(3),
+            4,
+            None,
+            std::sync::Arc::<Gone>::clone(&gone),
+        );
         let content = Content::of(&stream);
-        let refused = content.text().expect_err("not read");
+        let refused = content.text().expect_err("a Stream gone should not read");
         assert!(refused.message.contains("no chunk"), "{refused}");
         assert!(content.form::<Whole>().is_err());
         assert!(content.form::<Whole>().is_err());

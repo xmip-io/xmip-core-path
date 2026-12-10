@@ -7,11 +7,11 @@
 use contract::ContractError;
 use std::fmt::Debug;
 
-/// A cursor over a language's tokens.
+/// A cursor over a language's tokens: the ones not taken yet.
+#[derive(Debug)]
 pub struct Cursor<'a, T> {
     language: &'static str,
-    tokens: &'a [T],
-    at: usize,
+    rest: &'a [T],
 }
 
 impl<'a, T: Debug + PartialEq> Cursor<'a, T> {
@@ -21,35 +21,33 @@ impl<'a, T: Debug + PartialEq> Cursor<'a, T> {
     pub const fn new(language: &'static str, tokens: &'a [T]) -> Self {
         Self {
             language,
-            tokens,
-            at: 0,
+            rest: tokens,
         }
     }
 
     /// The next token, not taken.
     #[must_use]
     pub fn peek(&self) -> Option<&'a T> {
-        self.tokens.get(self.at)
+        self.rest.first()
     }
 
     /// The token `ahead` past the next, not taken.
     #[must_use]
     pub fn peek_at(&self, ahead: usize) -> Option<&'a T> {
-        self.tokens.get(self.at + ahead)
+        self.rest.get(ahead)
     }
 
     /// The next token, taken; `None` at the end, where the cursor stays.
     pub fn take(&mut self) -> Option<&'a T> {
-        let token = self.tokens.get(self.at);
-        if token.is_some() {
-            self.at += 1;
-        }
-        token
+        let (token, rest) = self.rest.split_first()?;
+        self.rest = rest;
+        Some(token)
     }
 
-    /// Past `count` tokens already looked at.
+    /// Past `count` tokens already looked at; at the end where fewer are
+    /// left.
     pub fn advance(&mut self, count: usize) {
-        self.at = (self.at + count).min(self.tokens.len());
+        self.rest = self.rest.get(count..).unwrap_or_default();
     }
 
     /// Take `token`, or refuse what is there instead.
@@ -59,7 +57,7 @@ impl<'a, T: Debug + PartialEq> Cursor<'a, T> {
     pub fn expect(&mut self, token: &T) -> Result<(), ContractError> {
         match self.take() {
             Some(found) if found == token => Ok(()),
-            other => Err(self.error(format!("expected {token:?}, found {other:?}"))),
+            other => Err(self.error(format_args!("expected {token:?}, found {other:?}"))),
         }
     }
 
@@ -81,8 +79,8 @@ mod tests {
         assert_eq!(cursor.peek(), Some(&'a'));
         assert_eq!(cursor.peek_at(1), Some(&'b'));
         assert_eq!(cursor.take(), Some(&'a'));
-        cursor.expect(&'b').expect("b");
-        let refused = cursor.expect(&'x').expect_err("c is not x");
+        cursor.expect(&'b').expect("the next token should be b");
+        let refused = cursor.expect(&'x').expect_err("c should not be taken as x");
         assert_eq!(refused.message, "letters: expected 'x', found Some('c')");
         assert_eq!(cursor.take(), None);
         assert_eq!(cursor.peek(), None);
@@ -94,7 +92,9 @@ mod tests {
         let mut cursor = Cursor::new("numbers", &tokens);
         cursor.advance(5);
         assert_eq!(cursor.take(), None);
-        let refused = cursor.expect(&1).expect_err("nothing left");
+        let refused = cursor
+            .expect(&1)
+            .expect_err("a cursor at its end should refuse");
         assert_eq!(refused.message, "numbers: expected 1, found None");
     }
 }

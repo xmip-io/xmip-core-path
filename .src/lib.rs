@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "reads the content a Party sent: a length or offset that does not fit is \
+                  refused, never a panic; a test indexes what it checked, and its panic is \
+                  its failure"
+    )
+)]
 
 // What every technology of this capability shares, held here rather than
 // copied into each (ADR-0044): the language a technology implements and the
@@ -149,7 +159,7 @@ impl PathEngine {
     }
 
     /// The languages loaded, in the order they were given.
-    pub fn languages(&self) -> impl Iterator<Item = &'static str> + '_ {
+    pub fn languages(&self) -> impl Iterator<Item = &'static str> {
         self.languages.iter().map(|language| language.language())
     }
 
@@ -179,6 +189,15 @@ impl PathEngine {
             path: path.clone(),
             compiled: language.compile(&path.expression, &path.namespaces)?,
         })
+    }
+}
+
+impl fmt::Debug for PathEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let languages: Vec<&str> = self.languages().collect();
+        f.debug_struct("PathEngine")
+            .field("languages", &languages)
+            .finish()
     }
 }
 
@@ -237,7 +256,7 @@ mod tests {
         let engine = PathEngine::new(vec![Box::new(Member(&COMPILED))]);
         let compiled = engine
             .compile(&Path::new("member", "id"))
-            .expect("compiles");
+            .expect("the path should compile");
         assert_eq!(compiled.path(), &Path::new("member", "id"));
         assert_eq!(
             format!("{compiled:?}"),
@@ -246,19 +265,22 @@ mod tests {
 
         let refused = engine
             .compile(&Path::new("xpath", "/a"))
-            .expect_err("not loaded");
+            .expect_err("a language not loaded should be refused");
         assert_eq!(
             refused.message,
             "xpath is not a path language loaded here; the languages are member"
         );
         let empty = PathEngine::default()
             .compile(&Path::new("member", "id"))
-            .expect_err("none loaded");
+            .expect_err("an engine with no language should refuse");
         assert!(empty.message.ends_with("the languages are none"));
 
         let bound = Path::new("member", "id").with_namespaces(Namespaces::new().bind("o", "urn:o"));
         assert_eq!(
-            engine.compile(&bound).expect_err("no namespaces").message,
+            engine
+                .compile(&bound)
+                .expect_err("a bound namespace should be refused")
+                .message,
             "member has no namespaces, and the path binds o"
         );
     }
@@ -269,7 +291,7 @@ mod tests {
         let engine = PathEngine::new(vec![Box::new(Member(&COMPILED))]);
         let compiled = engine
             .compile(&Path::new("member", "id"))
-            .expect("compiles");
+            .expect("the path should compile");
         for number in 0..1000 {
             let stream = Stream::new(
                 StreamId::new(1),
@@ -278,7 +300,7 @@ mod tests {
             );
             let content = Content::of(&stream);
             assert_eq!(
-                compiled.read(&content).expect("reads"),
+                compiled.read(&content).expect("the content should read"),
                 Some(ScalarValue::Integer(number))
             );
         }
@@ -291,14 +313,18 @@ mod tests {
         let engine = PathEngine::new(vec![Box::new(Member(&COMPILED))]);
         let compiled = engine
             .compile(&Path::new("member", "id"))
-            .expect("compiles");
+            .expect("the path should compile");
         let stream = Stream::new(StreamId::new(1), br#"{"id":1}"#.to_vec(), None);
         let mut rewriting = Rewriting::of(&stream, StreamId::new(2));
         compiled
             .write(&mut rewriting, ScalarValue::Integer(2))
-            .expect("writes");
+            .expect("the value should be written");
         assert_eq!(
-            rewriting.finish().expect("finishes").load().expect("held"),
+            rewriting
+                .finish()
+                .expect("the rewriting should finish")
+                .load()
+                .expect("the new Stream should be held"),
             br#"{"id":2}"#
         );
     }
