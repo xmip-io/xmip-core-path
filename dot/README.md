@@ -10,7 +10,7 @@ A selector is `order.customer.name`, `orders[0].id`, `orders[n].id` or
 streaming wildcard `[n]`, the first occurrence when reading and every one
 when writing. The brackets are Xmip's notation, not JSONPath's; the
 language is the Content Selector,
-[content-selector.md](../../promote/doc/content-selector.md).
+[content-selector.md](../../context-operation/promote/doc/content-selector.md).
 
 `DotLanguage` is the `PathLanguage` for the language `dot`: a selector
 compiles once, and the JSON a Message carries is parsed once for every JSON
