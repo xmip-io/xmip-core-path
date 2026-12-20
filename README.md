@@ -2,8 +2,8 @@
 
 Declared Paths: an addressing language and an expression, used to address
 values in structured content and in artifacts. Each language — XPath, JSON
-(JavaScript Object Notation) Pointer and the rest — is a technology mounted
-directly under this repository and implements `PathLanguage`; the one
+(JavaScript Object Notation) Pointer and the rest — is a separate Rust crate
+under this directory and implements `PathLanguage`; the one
 `PathEngine` carries the languages configuration loads and compiles a `Path`
 through the one it names, once, into a `CompiledPath`.
 
@@ -40,3 +40,14 @@ path, and path never on it (ADR-0066, amendment 2026-11-28).
 
 `doc/architecture/runtime-model.md` section 9, *Path*, governs it;
 `architecture.toml` names the languages and carries the maturity.
+
+## Repository ownership
+
+Dot, Index, JSON Pointer, JSONPath, Regex and XPath share this repository
+with the engine. FHIRPath, EDI and HL7 v2 remain independent submodules.
+Their industry specifications and release schedules can evolve separately.
+All nine languages retain their package names and implement `PathLanguage`.
+
+From the Xmip workspace, run `cargo test --locked -p 'xmip-core-path*'`
+to test the engine and all nine languages. Use a package's full name to
+test just that language.

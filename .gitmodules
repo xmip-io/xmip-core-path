@@ -1,24 +1,6 @@
-[submodule "xmip-core-path-json-pointer"]
-	path = json-pointer
-	url = https://github.com/xmip-io/xmip-core-path-json-pointer.git
-[submodule "xmip-core-path-xpath"]
-	path = xpath
-	url = https://github.com/xmip-io/xmip-core-path-xpath.git
-[submodule "xmip-core-path-index"]
-	path = index
-	url = https://github.com/xmip-io/xmip-core-path-index.git
-[submodule "dot"]
-	path = dot
-	url = https://github.com/xmip-io/xmip-core-path-dot.git
-[submodule "jsonpath"]
-	path = jsonpath
-	url = https://github.com/xmip-io/xmip-core-path-jsonpath.git
 [submodule "fhirpath"]
 	path = fhirpath
 	url = https://github.com/xmip-io/xmip-core-path-fhirpath.git
-[submodule "regex"]
-	path = regex
-	url = https://github.com/xmip-io/xmip-core-path-regex.git
 [submodule "xmip-core-path-edi"]
 	path = edi
 	url = https://github.com/xmip-io/xmip-core-path-edi.git
