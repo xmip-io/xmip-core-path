@@ -75,9 +75,7 @@ struct Compiled {
 impl CompiledExpression for Compiled {
     fn read(&self, content: &Content<'_>) -> Result<Option<ScalarValue>, ContractError> {
         let document = content.form::<Value>()?;
-        locate(&document, &self.query)
-            .first()
-            .and_then(|location| at(&document, location))
+        eval::first(&document, &self.query)
             .map(|found| json::scalar(found, &self.expression))
             .transpose()
     }

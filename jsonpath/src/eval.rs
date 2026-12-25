@@ -26,15 +26,11 @@ pub fn locate(root: &Value, query: &Query) -> Vec<Location> {
     let mut current: Vec<(Location, &Value)> = vec![(Vec::new(), root)];
     for segment in &query.segments {
         let mut next = Vec::new();
-        for (location, node) in current {
+        for (mut location, node) in current {
             match segment {
                 Segment::Child(selectors) => apply(selectors, &location, node, &mut next),
                 Segment::Descendant(selectors) => {
-                    let mut all = Vec::new();
-                    descend(location, node, &mut all);
-                    for (place, found) in all {
-                        apply(selectors, &place, found, &mut next);
-                    }
+                    descend(selectors, &mut location, node, &mut next);
                 }
             }
         }
@@ -70,16 +66,60 @@ fn deeper(location: &[Place], place: Place) -> Location {
 /// object members in key order. RFC 9535 leaves member order open, and the
 /// parsed document keeps its members sorted, so this is the one order a
 /// reader will see.
-fn descend<'a>(location: Location, node: &'a Value, out: &mut Vec<(Location, &'a Value)>) {
-    let at = out.len();
-    out.push((location, node));
+fn descend<'a>(
+    selectors: &[Selector],
+    path: &mut Location,
+    node: &'a Value,
+    out: &mut Vec<(Location, &'a Value)>,
+) {
+    apply(selectors, path, node, out);
     for (place, child) in children(node) {
-        let Some((here, _)) = out.get(at) else {
-            return;
-        };
-        let deeper = deeper(here, place);
-        descend(deeper, child, out);
+        path.push(place);
+        descend(selectors, path, child, out);
+        path.pop();
     }
+}
+
+/// A read needs no paths. Walk one segment at a time, stopping at the
+/// first match on the last segment, even within a descendant search.
+pub(crate) fn first<'a>(root: &'a Value, query: &Query) -> Option<&'a Value> {
+    let Some((last, prefix)) = query.segments.split_last() else {
+        return Some(root);
+    };
+    let mut current = vec![root];
+    for segment in prefix {
+        let mut next = Vec::new();
+        for node in current {
+            visit(node, segment, &mut |value| {
+                next.push(value);
+                false
+            });
+        }
+        current = next;
+    }
+    let mut found = None;
+    for node in current {
+        if visit(node, last, &mut |value| {
+            found = Some(value);
+            true
+        }) {
+            break;
+        }
+    }
+    found
+}
+
+fn visit<'a>(node: &'a Value, segment: &Segment, take: &mut impl FnMut(&'a Value) -> bool) -> bool {
+    let (Segment::Child(selectors) | Segment::Descendant(selectors)) = segment;
+    for selector in selectors {
+        for (_, child) in select(selector, node) {
+            if take(child) {
+                return true;
+            }
+        }
+    }
+    matches!(segment, Segment::Descendant(_))
+        && children(node).any(|(_, child)| visit(child, segment, take))
 }
 
 /// An array's elements or an object's members, each with its place, walked
