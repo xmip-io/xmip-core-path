@@ -11,12 +11,13 @@
 
 use core::fmt::NumBuffer;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
 use contract::ContractError;
 use path::Namespaces;
+use sxd_document::dom::{ChildOfElement, Element, ParentOfChild};
 use sxd_xpath::nodeset::Node;
 use sxd_xpath::{Context, Factory, Value, XPath};
 
@@ -183,13 +184,25 @@ impl Ready<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Selected<'d>(Node<'d>);
 
-impl Selected<'_> {
-    /// Where it is, as an `XPath` an operator can paste: `/Invoice/Line[2]`,
-    /// `/Invoice/@currency`; an ordinal only where a name repeats.
+/// Where the nodes selected in one [`Document`] are, said one by one: each
+/// parent's children are counted once, however many of them are asked for.
+#[derive(Debug, Default)]
+pub struct Locations<'d> {
+    /// The parents whose children are counted.
+    counted: HashSet<Element<'d>>,
+    /// The ordinal, among its siblings of its name, of each child counted
+    /// whose name repeats.
+    ordinals: HashMap<Element<'d>, usize>,
+}
+
+impl<'d> Locations<'d> {
+    /// Where `node` is, as an `XPath` an operator can paste:
+    /// `/Invoice/Line[2]`, `/Invoice/@currency`; an ordinal only where a
+    /// name repeats.
     #[must_use]
-    pub fn location(self) -> String {
+    pub fn of(&mut self, node: Selected<'d>) -> String {
         let mut steps = Vec::new();
-        let mut current = Some(self.0);
+        let mut current = Some(node.0);
         while let Some(here) = current {
             match here {
                 Node::Element(_) | Node::Attribute(_) => steps.push(here),
@@ -202,7 +215,7 @@ impl Selected<'_> {
         for here in steps.into_iter().rev() {
             location.push('/');
             match here {
-                Node::Element(element) => step(&mut location, element),
+                Node::Element(element) => self.step(&mut location, element),
                 Node::Attribute(attribute) => {
                     location.push('@');
                     location.push_str(attribute.name().local_part());
@@ -215,34 +228,38 @@ impl Selected<'_> {
         }
         location
     }
-}
 
-/// `element`'s step written onto `location`: its name, and its ordinal
-/// among its siblings of that name where there are more than one.
-fn step(location: &mut String, element: sxd_document::dom::Element<'_>) {
-    let name = element.name().local_part();
-    location.push_str(name);
-    let Some(parent) = element
-        .parent()
-        .and_then(sxd_document::dom::ParentOfChild::element)
-    else {
-        return;
-    };
-    let (mut named, mut ordinal) = (0_usize, None);
-    let siblings = parent.children();
-    let elements = siblings
-        .into_iter()
-        .filter_map(sxd_document::dom::ChildOfElement::element)
-        .filter(|sibling| sibling.name().local_part() == name);
-    for (count, sibling) in (1_usize..).zip(elements) {
-        named = count;
-        if sibling == element {
-            ordinal = Some(count);
+    /// `element`'s step written onto `location`: its name, and its ordinal
+    /// among its siblings of that name where there are more than one.
+    fn step(&mut self, location: &mut String, element: Element<'d>) {
+        location.push_str(element.name().local_part());
+        let Some(parent) = element.parent().and_then(ParentOfChild::element) else {
+            return;
+        };
+        if self.counted.insert(parent) {
+            self.count(parent);
+        }
+        if let Some(ordinal) = self.ordinals.get(&element) {
+            location.push('[');
+            location.push_str(ordinal.format_into(&mut NumBuffer::new()));
+            location.push(']');
         }
     }
-    if named != 1 {
-        location.push('[');
-        location.push_str(ordinal.unwrap_or(1).format_into(&mut NumBuffer::new()));
-        location.push(']');
+
+    /// The children of `parent` counted by name.
+    fn count(&mut self, parent: Element<'d>) {
+        // The first of each name, and how many bear it so far.
+        let mut named: HashMap<&str, (Element<'d>, usize)> = HashMap::new();
+        let children = parent.children();
+        for child in children.into_iter().filter_map(ChildOfElement::element) {
+            let (first, count) = named.entry(child.name().local_part()).or_insert((child, 0));
+            *count = count.saturating_add(1);
+            if *count == 2 {
+                self.ordinals.insert(*first, 1);
+            }
+            if *count > 1 {
+                self.ordinals.insert(child, *count);
+            }
+        }
     }
 }

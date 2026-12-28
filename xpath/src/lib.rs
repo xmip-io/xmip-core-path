@@ -49,7 +49,7 @@ use sxd_xpath::Value;
 use xcore::ScalarValue;
 
 pub use document::Document;
-pub use expression::{Expression, Ready, Selected};
+pub use expression::{Expression, Locations, Ready, Selected};
 pub use path::Namespaces;
 
 /// The language `xpath`.
@@ -332,7 +332,8 @@ mod tests {
             .expect("the expression should be built here")
             .select(&document)
             .expect("the expression should select");
-        let at: Vec<String> = found.iter().map(|node| node.location()).collect();
+        let mut locations = Locations::default();
+        let at: Vec<String> = found.iter().map(|node| locations.of(*node)).collect();
         assert_eq!(at, ["/order/line[1]", "/order/line[2]"]);
         let more = ready("o:qty > 2");
         let more = more.ready().expect("the expression should be built here");
@@ -346,10 +347,8 @@ mod tests {
             .ready()
             .expect("the expression should be built here")
             .select(&document);
-        assert_eq!(
-            currency.expect("the expression should select")[0].location(),
-            "/order/@currency"
-        );
+        let currency = currency.expect("the expression should select")[0];
+        assert_eq!(locations.of(currency), "/order/@currency");
         let counted = ready("count(//o:line)");
         let selected = counted
             .ready()
@@ -357,6 +356,26 @@ mod tests {
             .select(&document)
             .expect("the expression should select");
         assert_eq!(selected.len(), 0, "a computed value selects nothing");
+    }
+
+    #[test]
+    fn very_many_siblings_are_located_by_counting_their_parent_s_children_once() {
+        // Counted again for each, some 10^10 steps.
+        let text = format!("<a>{}<c/></a>", "<b/>".repeat(100_000));
+        let document = Document::parse(&text).expect("the document should parse");
+        let children = Expression::compile("/a/*", &Namespaces::default())
+            .expect("the expression should compile");
+        let found = children
+            .ready()
+            .expect("the expression should be built here")
+            .select(&document)
+            .expect("the expression should select");
+        let mut locations = Locations::default();
+        let at: Vec<String> = found.iter().map(|node| locations.of(*node)).collect();
+        assert_eq!(at.len(), 100_001);
+        assert_eq!(at[0], "/a/b[1]");
+        assert_eq!(at[99_999], "/a/b[100000]");
+        assert_eq!(at[100_000], "/a/c");
     }
 
     #[test]
