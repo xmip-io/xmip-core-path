@@ -1,69 +1,89 @@
-//! An XML document as the `XPath` engine evaluates it: read once by the
-//! estate's one XML reader (`xmip-core-library-codec`'s tree), then built
-//! into the engine's own model, `sxd-document`'s, which the engine is
-//! written over and nothing else in the estate holds. The model is mutable,
-//! so a rewrite is a write and one serialization at the end.
+//! An XML document as expressions read it and as a rewrite writes it.
 //!
-//! What the reader refuses the engine never sees: a document type
-//! declaration, an entity XML does not predefine, a prefix bound to no
-//! namespace. Each prefix a document writes is kept as its preferred one,
-//! and each namespace it declares where it declares it, so a document
-//! written back reads as it was written.
+//! Read, it is held to what the estate's one XML reader holds every document
+//! to (`xmip-core-library-codec`) before the engine sees it: no document type
+//! declaration, no entity XML does not predefine, no prefix bound to nothing,
+//! no nesting past the reader's cap. Then the engine reads it into its own
+//! model, which nothing changes.
+//!
+//! Written, the text stays as it arrived: each write is the bytes of one
+//! element's content or one attribute's value, found by the reader, and
+//! [`Editable::into_bytes`] puts them all in at once. Everything a write did
+//! not name is what the sender wrote, byte for byte.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 
-use codec::xml::tree::{self, Node};
+use codec::xml::{model, tree};
 use contract::ContractError;
 use path::{Editable, Form};
 use stream::Stream;
-use sxd_document::{Package, QName, dom};
+use xml_engine::{Axis, Node, NodeKind};
 
-/// An XML document, parsed once, for expressions to read and write. Its
-/// own prefixes bind nothing an expression reads.
+/// An XML document, read once, for expressions to read and write. Its own
+/// prefixes bind nothing an expression reads.
 pub struct Document {
-    package: Package,
+    read: xml_engine::Document,
+    /// The text and what is written into it, where it is rewritten.
+    rewrite: Option<Rewrite>,
 }
 
 impl Document {
-    /// `text` read and built for the engine.
+    /// `text` read.
     ///
     /// # Errors
     /// The text is not a well-formed XML document the estate reads.
     pub fn parse(text: &str) -> Result<Self, ContractError> {
-        Self::built(text, false)
-    }
-
-    /// `text` read and built; `written` where it will be written back, so
-    /// each prefix and each declaration is kept where the text has it.
-    /// Reading needs neither: an expression's prefixes bind through its
-    /// own namespaces.
-    fn built(text: &str, written: bool) -> Result<Self, ContractError> {
-        let read = tree::Document::parse(text)
-            .map_err(|refused| ContractError::new(format!("not well-formed XML: {refused}")))?;
-        let package = Package::new();
-        {
-            let build = Build {
-                into: package.as_document(),
-                written,
-            };
-            let root = build.into.root();
-            for child in read.root().children() {
-                if child.is_element() {
-                    root.append_child(build.element(child, true));
-                } else if child.is_comment() {
-                    root.append_child(build.into.create_comment(child.text().unwrap_or("")));
-                } else if child.is_instruction() {
-                    root.append_child(build.instruction(child));
-                }
-            }
-        }
-        Ok(Self { package })
+        Ok(Self {
+            read: model::sent(text).map_err(|refused| not_well_formed(&refused))?,
+            rewrite: None,
+        })
     }
 
     /// The document node, where an absolute expression starts.
-    pub(crate) fn root(&self) -> sxd_xpath::nodeset::Node<'_> {
-        self.package.as_document().root().into()
+    pub(crate) fn root(&self) -> Node {
+        self.read.root()
     }
+
+    /// The most steps an expression takes over this document: enough for
+    /// every node of it to be looked at a thousand times, so an expression a
+    /// document makes quadratic ends rather than holding its thread.
+    pub(crate) fn steps(&self) -> u64 {
+        let nodes = u64::try_from(self.read.as_xdm().node_count()).unwrap_or(u64::MAX);
+        nodes.saturating_add(1_000).saturating_mul(1_000)
+    }
+
+    /// The element or attribute `node`, selected in this document by
+    /// `expression`, written: `text` takes the place of all it holds.
+    pub(crate) fn write(
+        &mut self,
+        node: &Node,
+        text: &str,
+        expression: &str,
+    ) -> Result<(), ContractError> {
+        let refused = |why: &str| ContractError::new(format!("{expression:?} {why}"));
+        codec::xml::expressible(text)
+            .map_err(|failed| refused(&format!("cannot be written: {failed}")))?;
+        let rewrite = self
+            .rewrite
+            .as_mut()
+            .ok_or_else(|| refused("is written into a document opened for reading"))?;
+        let edit = match node.kind() {
+            NodeKind::Element => rewrite.content(node, text),
+            NodeKind::Attribute => rewrite.value(node, text),
+            _ => return Err(refused("selects neither an element nor an attribute")),
+        };
+        let (at, text) = edit.ok_or_else(|| refused("selects a place the text does not have"))?;
+        rewrite
+            .put(at, text)
+            .then_some(())
+            .ok_or_else(|| refused("lies inside an element another write replaces"))
+    }
+}
+
+fn not_well_formed(refused: &tree::Refused) -> ContractError {
+    ContractError::new(format!("not well-formed XML: {refused}"))
 }
 
 impl fmt::Debug for Document {
@@ -72,67 +92,144 @@ impl fmt::Debug for Document {
     }
 }
 
-/// The tree read, built into the engine's model.
-struct Build<'d> {
-    into: dom::Document<'d>,
-    /// Whether the prefixes and declarations as written are kept.
-    written: bool,
+/// A document's text and what is written into it.
+struct Rewrite {
+    source: tree::Document<'static>,
+    /// Whether the document says it is in an encoding that is not UTF-8, so
+    /// what is written past ASCII is written as character references.
+    ascii: bool,
+    /// Each write by the byte it starts at: the byte it ends at, and what
+    /// takes the place between.
+    edits: BTreeMap<usize, (usize, String)>,
 }
 
-impl<'d> Build<'d> {
-    /// `node`, an element of the tree read, built with everything inside
-    /// it; `top` where it is the root element.
-    fn element(&self, node: Node<'_>, top: bool) -> dom::Element<'d> {
-        let local = node.local();
-        let made = self
-            .into
-            .create_element(QName::with_namespace_uri(node.namespace(), local));
-        if self.written {
-            Self::as_written(made, node, top);
-        }
-        for attribute in node.attributes() {
-            let name = QName::with_namespace_uri(attribute.namespace(), attribute.local());
-            let value = made.set_attribute_value(name, attribute.value());
-            if self.written && !attribute.prefix().is_empty() {
-                value.set_preferred_prefix(Some(attribute.prefix()));
-            }
-        }
-        for child in node.children() {
-            if child.is_element() {
-                made.append_child(self.element(child, false));
-            } else if child.is_text() {
-                made.append_child(self.into.create_text(child.text().unwrap_or("")));
-            } else if child.is_comment() {
-                made.append_child(self.into.create_comment(child.text().unwrap_or("")));
-            } else if child.is_instruction() {
-                made.append_child(self.instruction(child));
-            }
-        }
-        made
-    }
-
-    /// `made` given the prefix `node` is written with and the namespaces
-    /// it declares, as the engine's own parser gives them.
-    fn as_written(made: dom::Element<'d>, node: Node<'_>, top: bool) {
-        if !node.prefix().is_empty() {
-            made.set_preferred_prefix(Some(node.prefix()));
-        }
-        for (prefix, uri) in node.declarations() {
-            if prefix.is_empty() {
-                made.set_default_namespace_uri(Some(uri).filter(|uri| !uri.is_empty()));
-            } else {
-                made.register_prefix(prefix, uri);
-            }
-        }
-        if top {
-            made.register_prefix("xml", tree::XML_NAMESPACE);
+impl Rewrite {
+    fn of(source: tree::Document<'static>) -> Self {
+        let ascii = names_another_encoding(source.source());
+        Self {
+            source,
+            ascii,
+            edits: BTreeMap::new(),
         }
     }
 
-    fn instruction(&self, node: Node<'_>) -> dom::ProcessingInstruction<'d> {
-        let data = node.text().filter(|data| !data.is_empty());
-        self.into.create_processing_instruction(node.name(), data)
+    /// The content of the element `node`, as `text`.
+    fn content(&self, node: &Node, text: &str) -> Option<(Range<usize>, String)> {
+        let element = self.element(node)?;
+        let text = self.escaped(text, false);
+        if !element.closed_itself() {
+            return Some((element.open_end()..element.close_start(), text));
+        }
+        // `<a/>`: its `/>` becomes the end of a start tag, the text and an
+        // end tag, or stays where there is no text.
+        let end = element.range().end;
+        let mark = end.checked_sub("/>".len())?;
+        let closed = if text.is_empty() {
+            "/>".to_string()
+        } else {
+            format!(">{text}</{}>", element.name())
+        };
+        Some((mark..end, closed))
     }
+
+    /// The value of the attribute `node`, as `text`.
+    fn value(&self, node: &Node, text: &str) -> Option<(Range<usize>, String)> {
+        let owner = self.element(&node.parent()?)?;
+        let name = node.name()?;
+        let written = owner.attributes().find(|attribute| {
+            attribute.local() == name.local_name() && attribute.namespace() == name.namespace()
+        })?;
+        Some((written.range(), self.escaped(text, true)))
+    }
+
+    /// The element of the text that `node` is: each of its ancestors, and
+    /// itself, by its position among the elements beside it.
+    fn element(&self, node: &Node) -> Option<tree::Node<'_>> {
+        let is_element = |node: &Node| node.kind() == NodeKind::Element;
+        let mut positions = Vec::new();
+        let mut here = Some(node.clone());
+        while let Some(element) = here.filter(is_element) {
+            positions.push(
+                element
+                    .axis(Axis::PrecedingSibling)
+                    .filter(is_element)
+                    .count(),
+            );
+            here = element.parent();
+        }
+        positions
+            .into_iter()
+            .rev()
+            .try_fold(self.source.root(), |within, position| {
+                within.elements().nth(position)
+            })
+    }
+
+    /// `text` as the document may hold it, `quoted` where it is an
+    /// attribute's value: what reading would make a space or a line end of is
+    /// a character reference, and so is what the encoding named has no
+    /// certain byte for.
+    fn escaped(&self, text: &str, quoted: bool) -> String {
+        let mut written = String::with_capacity(text.len());
+        for one in text.chars() {
+            match one {
+                '&' => written.push_str("&amp;"),
+                '<' => written.push_str("&lt;"),
+                '>' => written.push_str("&gt;"),
+                '"' if quoted => written.push_str("&quot;"),
+                '\'' if quoted => written.push_str("&apos;"),
+                '\r' => written.push_str("&#13;"),
+                '\t' if quoted => written.push_str("&#9;"),
+                '\n' if quoted => written.push_str("&#10;"),
+                one if self.ascii && !one.is_ascii() => {
+                    written.extend(["&#", &u32::from(one).to_string(), ";"]);
+                }
+                one => written.push(one),
+            }
+        }
+        written
+    }
+
+    /// `text` put `at` its place. A second write there takes the first's
+    /// place, and one around others takes theirs; one inside another's is
+    /// refused, since what it names is no longer there.
+    fn put(&mut self, at: Range<usize>, text: String) -> bool {
+        let around = self
+            .edits
+            .range(..=at.start)
+            .next_back()
+            .is_some_and(|(&start, &(end, _))| at.end <= end && (start, end) != (at.start, at.end));
+        if around {
+            return false;
+        }
+        self.edits
+            .retain(|&start, &mut (end, _)| start < at.start || end > at.end);
+        self.edits.insert(at.start, (at.end, text));
+        true
+    }
+
+    /// The text with every write in its place.
+    fn finish(self) -> Option<Vec<u8>> {
+        let source = self.source.source();
+        let mut written = Vec::with_capacity(source.len());
+        let mut from = 0;
+        for (start, (end, text)) in self.edits {
+            written.extend_from_slice(source.get(from..start)?.as_bytes());
+            written.extend_from_slice(text.as_bytes());
+            from = end;
+        }
+        written.extend_from_slice(source.get(from..)?.as_bytes());
+        Some(written)
+    }
+}
+
+/// Whether `text`'s XML declaration names an encoding other than UTF-8.
+fn names_another_encoding(text: &str) -> bool {
+    text.strip_prefix("<?xml")
+        .and_then(|rest| rest.split_once("?>"))
+        .and_then(|(declaration, _)| declaration.split_once("encoding"))
+        .and_then(|(_, named)| named.split(['"', '\'']).nth(1))
+        .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("utf-8"))
 }
 
 impl Form for Document {
@@ -147,40 +244,17 @@ impl Editable for Document {
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         let text = std::str::from_utf8(bytes)
             .map_err(|error| ContractError::new(format!("not UTF-8 text: {error}")))?;
-        Self::built(text, true)
+        let source = tree::Document::parse_owned(text.to_string(), &tree::Options::default())
+            .map_err(|refused| not_well_formed(&refused))?;
+        Ok(Self {
+            read: model::sent(text).map_err(|refused| not_well_formed(&refused))?,
+            rewrite: Some(Rewrite::of(source)),
+        })
     }
 
     fn into_bytes(self) -> Result<Vec<u8>, ContractError> {
-        let mut bytes = Vec::new();
-        sxd_document::writer::format_document(&self.package.as_document(), &mut bytes)
-            .map_err(|error| ContractError::new(format!("cannot serialize XML: {error}")))?;
-        Ok(bytes)
-    }
-}
-
-impl Document {
-    /// The element or attribute `node` selected in this document, written.
-    pub(crate) fn write(
-        node: sxd_xpath::nodeset::Node<'_>,
-        text: &str,
-        expression: &str,
-    ) -> Result<(), ContractError> {
-        use sxd_xpath::nodeset::Node as Selected;
-        match node {
-            Selected::Element(element) => {
-                element.set_text(text);
-                Ok(())
-            }
-            Selected::Attribute(attribute) => {
-                let owner = attribute.parent().ok_or_else(|| {
-                    ContractError::new(format!("{expression:?} selects an orphaned attribute"))
-                })?;
-                owner.set_attribute_value(attribute.name(), text);
-                Ok(())
-            }
-            _ => Err(ContractError::new(format!(
-                "{expression:?} selects neither an element nor an attribute"
-            ))),
-        }
+        self.rewrite
+            .and_then(Rewrite::finish)
+            .ok_or_else(|| ContractError::new("the document was not opened to be written"))
     }
 }

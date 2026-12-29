@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository = "https://github.com/xmip-io/xmip-core-path"
-description = "XPath path technology: reads and writes one value in an XML Stream by XPath 1.0, for promote, demote, route and process. A xmip-core-path technology."
+description = "XPath path technology: reads and writes one value in an XML Stream by XPath 3.1, for promote, demote, route and process. A xmip-core-path technology."
 publish.workspace = true
 
 [lib]
@@ -19,18 +19,12 @@ contract = { workspace = true }
 stream = { workspace = true }
 xcore = { workspace = true }
 
-# The estate's one XML reader: a document is read by codec's tree and only
-# then built into the engine's model.
-codec = { workspace = true }
+# The estate's one XML reader: what it refuses the engine never sees, and
+# where it says an element or a value lies is where a write goes.
+codec = { workspace = true, features = ["model"] }
 
-# XPath 1.0 and the model it is written over, and nothing else: sxd-xpath
-# evaluates over sxd-document's DOM alone, so the DOM is XPath's evaluation
-# model, filled from codec's reader and never parsing text itself. Mutable,
-# so a rewrite is a write and one serialization at the end. No other crate
-# in the estate links either (test/ThirdParty.Test.ps1); the Schematron
-# contract evaluates through this crate.
-sxd-document = "0.3"
-sxd-xpath = "0.4"
+# XPath 3.1, from the fork the root's Cargo.toml names.
+xml_engine = { workspace = true }
 
 [dev-dependencies]
 # The Stream fixture, for the tests only (ADR-0044).

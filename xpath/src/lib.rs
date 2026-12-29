@@ -15,41 +15,36 @@
 //! [`XPathLanguage`] is the [`PathLanguage`] `xpath`: it compiles an
 //! expression once, and the compiled expression reads one value from an XML
 //! Stream and writes one into a rewrite of it (ADR-0013). Promote reads
-//! through it; demote writes through it; route and process read. The
-//! Schematron contract evaluates its rules through [`Expression`] and
-//! [`Document`], so the estate evaluates `XPath` in one place.
+//! through it; demote writes through it; route and process read.
 //!
-//! `XPath` is 1.0. An expression that selects nodes yields the first node's
-//! string value; one that computes yields its number, boolean or string.
-//! A prefix binds through the Path's `namespaces` and never through the
-//! document (ADR-0066, amendment 2026-11-08): `/o:order` reads the element
-//! `order` in the URI the configuration gave `o`, whatever prefix a
-//! document writes for that URI and wherever in it the declaration is, and
-//! a prefix the table does not bind is refused as the expression compiles.
-//! A write replaces an element's text or an attribute's value; it does not
-//! create either, because demote names a place rather than inventing
-//! structure.
+//! `XPath` is 3.1, by the estate's XML engine. An expression yields its first
+//! item: a node its string value, a number, a boolean or a text itself, and
+//! any other value, a date say, as it is written. A prefix binds through the
+//! Path's `namespaces` and never through the document (ADR-0066, amendment
+//! 2026-11-08): `/o:order` reads the element `order` in the URI the
+//! configuration gave `o`, whatever prefix a document writes for that URI and
+//! wherever in it the declaration is, and a prefix the table does not bind is
+//! refused as the expression compiles. A write replaces an element's content
+//! or an attribute's value; it does not create either, because demote names a
+//! place rather than inventing structure.
 //!
-//! **Once, and where.** The document is read once per Message by the
-//! estate's one XML reader and built into the engine's model
-//! ([`Document`]), and every expression reading that Message evaluates over
-//! it; a rewrite reads once and serializes once, at the end. The model and
-//! a compiled expression are not thread-safe, so an expression is checked
-//! when configuration compiles it and built, with the evaluation context
-//! its namespaces bind, once per thread that evaluates it, then kept there
-//! ([`Expression::ready`]).
+//! **Once, and where.** An expression compiles once and every thread uses
+//! it. A document is read once per Message ([`Document`]), and every
+//! expression reading that Message evaluates over it. A rewrite reads once
+//! and writes once: each write finds its place in the document as it
+//! arrived, so the order of two writes says nothing, and all are put into
+//! the text together, the rest of which stays as the sender wrote it.
 
 mod document;
 mod expression;
-mod prefix;
 
 use contract::ContractError;
 use path::{CompiledExpression, Content, PathLanguage, Rewriting};
-use sxd_xpath::Value;
 use xcore::ScalarValue;
+use xml_engine::{AtomicValue, Item};
 
 pub use document::Document;
-pub use expression::{Expression, Locations, Ready, Selected};
+pub use expression::Expression;
 pub use path::Namespaces;
 
 /// The language `xpath`.
@@ -61,7 +56,7 @@ impl PathLanguage for XPathLanguage {
         "xpath"
     }
 
-    /// Checked now, so a configuration naming an expression that does not
+    /// Compiled now, so a configuration naming an expression that does not
     /// compile, or a prefix its namespaces do not bind, is refused as it is
     /// read.
     fn compile(
@@ -76,27 +71,13 @@ impl PathLanguage for XPathLanguage {
 impl CompiledExpression for Expression {
     fn read(&self, content: &Content<'_>) -> Result<Option<ScalarValue>, ContractError> {
         let document = content.form::<Document>()?;
-        Ok(match self.ready()?.evaluate(document.root())? {
-            Value::Nodeset(nodes) => nodes
-                .document_order_first()
-                .map(|node| ScalarValue::Text(node.string_value())),
-            Value::Boolean(flag) => Some(ScalarValue::Bool(flag)),
-            // Whole and within i64: the guard makes the cast exact.
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "whole and within i64: the guard makes the cast exact"
-            )]
-            Value::Number(number) if number.fract() == 0.0 && number.abs() < 9.0e15 => {
-                Some(ScalarValue::Integer(number as i64))
-            }
-            Value::Number(number) => Some(ScalarValue::Decimal(number)),
-            Value::String(text) => Some(ScalarValue::Text(text)),
-        })
+        let found = self.evaluate(&document)?;
+        found.first().map(|item| self.scalar(item)).transpose()
     }
 
-    /// Replace the text of the first element the expression selects, or the
-    /// value of the first attribute; a Null writes empty text. Anything else
-    /// selected, or nothing, is refused.
+    /// Replace the content of the first element the expression selects, or
+    /// the value of the first attribute; a Null writes empty text. Anything
+    /// else selected, or nothing, is refused.
     fn write(&self, rewriting: &mut Rewriting, value: ScalarValue) -> Result<(), ContractError> {
         let path = self.text();
         let text = match &value {
@@ -107,21 +88,55 @@ impl CompiledExpression for Expression {
                 .into_owned(),
         };
         let document = rewriting.form_mut::<Document>()?;
-        let Value::Nodeset(nodes) = self.ready()?.evaluate(document.root())? else {
-            return Err(ContractError::new(format!(
+        let found = self.evaluate(document)?;
+        match found.first() {
+            Some(Item::Node(node)) => document.write(node, &text, path),
+            Some(_) => Err(ContractError::new(format!(
                 "{path:?} computes a value, it does not select a place"
-            )));
-        };
-        let node = nodes
-            .document_order_first()
-            .ok_or_else(|| ContractError::new(format!("{path:?} selects nothing to write")))?;
-        Document::write(node, &text, path)
+            ))),
+            None => Err(ContractError::new(format!(
+                "{path:?} selects nothing to write"
+            ))),
+        }
     }
 }
 
+impl Expression {
+    /// `item`, what this expression yields, as the one value a path reads.
+    fn scalar(&self, item: &Item) -> Result<ScalarValue, ContractError> {
+        let text = || {
+            item.string_value()
+                .map(ScalarValue::Text)
+                .map_err(|failed| ContractError::new(format!("XPath {:?}: {failed}", self.text())))
+        };
+        let Item::Atomic(value) = item else {
+            return text();
+        };
+        Ok(match value.plain() {
+            AtomicValue::Boolean(flag) => ScalarValue::Bool(*flag),
+            // One past 64 bits is its digits, never one near it.
+            AtomicValue::Integer(whole, _) => match whole.to_i64() {
+                Some(whole) => ScalarValue::Integer(whole),
+                None => return text(),
+            },
+            number if number.is_numeric() => match number.to_f64() {
+                // Whole and within i64: the guard makes the cast exact.
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "whole and within i64: the guard makes the cast exact"
+                )]
+                Some(number) if number.fract() == 0.0 && number.abs() < 9.0e15 => {
+                    ScalarValue::Integer(number as i64)
+                }
+                Some(number) => ScalarValue::Decimal(number),
+                None => return text(),
+            },
+            _ => return text(),
+        })
+    }
+}
 #[cfg(test)]
 mod tests {
-    use super::expression::{BUILT, BUILT_HERE};
     use super::*;
     use contract::fixture::stream;
     use xcore::StreamId;
@@ -184,15 +199,15 @@ mod tests {
             .expect_err("a prefix not bound should be refused");
         assert_eq!(
             refused.message,
-            "XPath \"/o:order/p:id[@q:x = 'r:s']\" uses the prefix p, q, which the \
-             path's namespaces do not bind"
+            "XPath \"/o:order/p:id[@q:x = 'r:s']\": [XPST0081] namespace prefix 'p' is \
+             not declared (line 1, column 10)"
         );
         let refused = XPathLanguage
             .compile("/o:order", &Namespaces::new())
             .map(drop)
             .expect_err("a prefix not bound should be refused");
         assert!(
-            refused.message.contains("the prefix o,"),
+            refused.message.contains("prefix 'o' is not declared"),
             "{}",
             refused.message
         );
@@ -200,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn one_expression_under_two_bindings_is_built_once_for_each() {
+    fn one_expression_under_two_bindings_reads_by_its_own() {
         let order = stream(ORDER);
         let content = Content::of(&order);
         let invoice = Namespaces::new().bind("o", "urn:example:invoice");
@@ -218,7 +233,6 @@ mod tests {
                 .expect("the expression should read"),
             None
         );
-        assert!(BUILT_HERE.with(|here| here.borrow()["/o:order/o:id"].len() == 2));
     }
 
     #[test]
@@ -251,25 +265,6 @@ mod tests {
             None
         );
         assert!(read("count(").is_err());
-    }
-
-    #[test]
-    fn an_expression_is_built_once_per_thread_however_many_messages_it_reads() {
-        let expression = "/o:order/o:line[2]/o:sku";
-        let sku = compiled(expression).expect("the expression should compile");
-        let before = BUILT.with(std::cell::Cell::get);
-        for _ in 0..1000 {
-            let order = stream(ORDER);
-            assert_eq!(
-                sku.read(&Content::of(&order))
-                    .expect("the expression should read"),
-                Some(ScalarValue::Text("Y".into()))
-            );
-        }
-        // Checked when compiled, built once more by the first read on this
-        // thread, and never again.
-        assert_eq!(BUILT.with(std::cell::Cell::get) - before, 1);
-        assert!(BUILT_HERE.with(|here| here.borrow()[expression].len() == 1));
     }
 
     #[test]
@@ -321,64 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn selected_nodes_are_located_and_a_test_holds_at_each() {
-        let document = Document::parse(ORDER).expect("the order should parse");
-        let ready = |text: &str| {
-            Expression::compile(text, &order_namespaces()).expect("the expression should compile")
-        };
-        let lines = ready("//o:line");
-        let found = lines
-            .ready()
-            .expect("the expression should be built here")
-            .select(&document)
-            .expect("the expression should select");
-        let mut locations = Locations::default();
-        let at: Vec<String> = found.iter().map(|node| locations.of(*node)).collect();
-        assert_eq!(at, ["/order/line[1]", "/order/line[2]"]);
-        let more = ready("o:qty > 2");
-        let more = more.ready().expect("the expression should be built here");
-        let held: Vec<bool> = found
-            .iter()
-            .map(|node| more.holds(*node).expect("the test should evaluate"))
-            .collect();
-        assert_eq!(held, [false, true]);
-        let currency = ready("/o:order/@currency");
-        let currency = currency
-            .ready()
-            .expect("the expression should be built here")
-            .select(&document);
-        let currency = currency.expect("the expression should select")[0];
-        assert_eq!(locations.of(currency), "/order/@currency");
-        let counted = ready("count(//o:line)");
-        let selected = counted
-            .ready()
-            .expect("the expression should be built here")
-            .select(&document)
-            .expect("the expression should select");
-        assert_eq!(selected.len(), 0, "a computed value selects nothing");
-    }
-
-    #[test]
-    fn very_many_siblings_are_located_by_counting_their_parent_s_children_once() {
-        // Counted again for each, some 10^10 steps.
-        let text = format!("<a>{}<c/></a>", "<b/>".repeat(100_000));
-        let document = Document::parse(&text).expect("the document should parse");
-        let children = Expression::compile("/a/*", &Namespaces::default())
-            .expect("the expression should compile");
-        let found = children
-            .ready()
-            .expect("the expression should be built here")
-            .select(&document)
-            .expect("the expression should select");
-        let mut locations = Locations::default();
-        let at: Vec<String> = found.iter().map(|node| locations.of(*node)).collect();
-        assert_eq!(at.len(), 100_001);
-        assert_eq!(at[0], "/a/b[1]");
-        assert_eq!(at[99_999], "/a/b[100000]");
-        assert_eq!(at[100_000], "/a/c");
-    }
-
-    #[test]
     fn a_document_written_back_keeps_its_prefixes_namespaces_comments_and_instructions() {
         use codec::xml::tree::Node;
         let text = "<?xml version=\"1.0\"?><!-- head --><o:order xmlns:o=\"urn:example:order\" \
@@ -405,5 +342,122 @@ mod tests {
         );
         assert!(read.root().children().any(Node::is_comment), "{back}");
         assert!(root.children().any(|node| node.name() == "keep"), "{back}");
+    }
+
+    #[test]
+    fn an_expression_of_xpath_3_1_reads_what_1_0_could_not() {
+        let order = stream(ORDER);
+        let content = Content::of(&order);
+        let read = |p: &str| compiled(p)?.read(&content);
+        for (expression, value) in [
+            ("string-join(//o:sku, '+')", "X+Y"),
+            ("upper-case(/o:order/@currency) ! lower-case(.)", "sek"),
+            ("(//o:line[o:qty > 2]/o:sku, 'none')[1]", "Y"),
+            (
+                "xs:date('2026-12-29') + xs:dayTimeDuration('P3D')",
+                "2027-01-01",
+            ),
+            ("99999999999999999999", "99999999999999999999"),
+        ] {
+            let found = read(expression).expect("the expression should read");
+            assert_eq!(found, Some(ScalarValue::Text(value.into())), "{expression}");
+        }
+        for beside in [
+            "doc('file:///etc/hosts')",
+            "unparsed-text('file:///etc/hosts')",
+        ] {
+            assert!(
+                read(beside).is_err(),
+                "{beside} reads nothing beside the Message"
+            );
+        }
+    }
+
+    #[test]
+    fn an_expression_a_document_makes_cubic_ends() {
+        let deep = format!("{}{}", "<a>".repeat(60), "</a>".repeat(60)).repeat(40);
+        let deep = stream(&format!("<r>{deep}</r>"));
+        let hostile = compiled("count(for $x in //a, $y in //a, $z in //a return $x)")
+            .expect("the expression should compile");
+        let refused = hostile
+            .read(&Content::of(&deep))
+            .expect_err("it should end");
+        assert!(refused.message.contains("XPDY0130"), "{}", refused.message);
+    }
+
+    /// `text` with each of `writes` put into it.
+    fn rewritten(text: &str, writes: &[(&str, &str)]) -> Result<String, ContractError> {
+        let mut rewriting = Rewriting::of(&stream(text), StreamId::new(2));
+        for (expression, value) in writes {
+            XPathLanguage
+                .compile(expression, &Namespaces::new())?
+                .write(&mut rewriting, ScalarValue::Text((*value).to_string()))?;
+        }
+        let out = rewriting.finish()?;
+        Ok(String::from_utf8_lossy(out.load()?).into_owned())
+    }
+
+    #[test]
+    fn a_write_changes_its_own_bytes_and_no_other() {
+        let text = "<?xml version='1.0'?>\n<!-- head --><a  x = 'l'\ty=\"2\" ><b/>\n\
+                    <c>old<d/></c><![CDATA[<k>]]><e >1</e ></a>\n<?keep me?>";
+        let written = rewritten(
+            text,
+            &[
+                ("/a/@x", "it's \"5\"\n"),
+                ("/a/b", "<new>"),
+                ("/a/c", "t&u"),
+                ("/a/e", ""),
+            ],
+        );
+        let written = written.expect("the writes should be put in");
+        assert_eq!(
+            written,
+            "<?xml version='1.0'?>\n<!-- head --><a  x = 'it&apos;s &quot;5&quot;&#10;'\
+             \ty=\"2\" ><b>&lt;new&gt;</b>\n<c>t&amp;u</c><![CDATA[<k>]]><e ></e ></a>\n<?keep me?>"
+        );
+    }
+
+    #[test]
+    fn the_order_of_two_writes_says_nothing_and_one_inside_another_is_refused() {
+        let text = "<a><b k='1'>x</b><b k='2'>y</b></a>";
+        let first = [("/a/b[@k = '1']/@k", "2"), ("/a/b[@k = '2']", "z")];
+        let second = [first[1], first[0]];
+        let expected = "<a><b k='2'>x</b><b k='2'>z</b></a>";
+        for writes in [first, second] {
+            assert_eq!(
+                rewritten(text, &writes).expect("the writes should be put in"),
+                expected
+            );
+        }
+        let last = rewritten(text, &[("/a/b[1]", "q"), ("/a/b[1]", "r"), ("/a", "s")]);
+        assert_eq!(last.expect("the writes should be put in"), "<a>s</a>");
+        let refused = rewritten(text, &[("/a", "s"), ("/a/b[1]", "q")])
+            .expect_err("what it names is replaced");
+        assert!(
+            refused.message.contains("inside an element another write"),
+            "{}",
+            refused.message
+        );
+        assert!(rewritten(text, &[("/a/b/text()", "q")]).is_err());
+        assert!(
+            rewritten(text, &[("/a", "\u{0}")]).is_err(),
+            "no XML has it"
+        );
+    }
+
+    #[test]
+    fn what_a_named_encoding_may_not_hold_is_written_by_its_number() {
+        let latin = "<?xml version='1.0' encoding='ISO-8859-1'?><a/>";
+        assert_eq!(
+            rewritten(latin, &[("/a", "å")]).expect("the write should be put in"),
+            "<?xml version='1.0' encoding='ISO-8859-1'?><a>&#229;</a>"
+        );
+        let unicode = latin.replace("ISO-8859-1", "UTF-8");
+        assert!(
+            rewritten(&unicode, &[("/a", "å")])
+                .expect("the write should be put in")
+                .ends_with("<a>å</a>")
+        );
     }
 }
