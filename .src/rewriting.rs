@@ -5,11 +5,14 @@
 //! the same open form; a write in another form closes the first into bytes
 //! and opens those, so a later write sees an earlier one either way.
 
+use codec::encoding::Encoding;
 use contract::ContractError;
 use std::any::Any;
 use std::fmt;
 use stream::Stream;
 use xcore::StreamId;
+
+use crate::content::utf8;
 
 /// A form content is edited in, defined by the technology that edits it.
 pub trait Editable: Sized + 'static {
@@ -79,7 +82,7 @@ impl Rewriting {
             if let Some(open) = self.open.take() {
                 self.source = self.written(open)?;
             }
-            self.open = Some(Box::new(T::open(self.source.load()?)?));
+            self.open = Some(Box::new(T::open(utf8(&self.source)?.load()?)?));
         }
         self.open
             .as_deref_mut()
@@ -88,7 +91,8 @@ impl Rewriting {
     }
 
     /// The rewritten content as a Stream under the id it was given, in the
-    /// source's media type, or the form's when the source named none.
+    /// source's media type, or the form's when the source named none, and in
+    /// UTF-8 where anything was written.
     ///
     /// # Errors
     /// The open form cannot be written back.
@@ -99,7 +103,8 @@ impl Rewriting {
                 self.id,
                 self.source.load()?,
                 self.source.media_type().map(str::to_string),
-            )),
+            )
+            .written_in(self.source.encoding())),
         }
     }
 
@@ -109,7 +114,7 @@ impl Rewriting {
             .media_type()
             .unwrap_or_else(|| open.media_type())
             .to_string();
-        Ok(Stream::new(self.id, open.close()?, Some(media_type)))
+        Ok(Stream::new(self.id, open.close()?, Some(media_type)).written_in(Some(Encoding::UTF_8)))
     }
 }
 

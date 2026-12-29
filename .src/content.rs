@@ -32,6 +32,14 @@ pub fn text(stream: &Stream) -> Result<&str, ContractError> {
     contract::text(stream)?.map_err(|error| ContractError::new(format!("not UTF-8 text: {error}")))
 }
 
+/// `stream` as every form is parsed from it: in UTF-8, whatever encoding it
+/// is in (`Stream::utf8`).
+pub(crate) fn utf8(stream: &Stream) -> Result<&Stream, ContractError> {
+    stream
+        .utf8()
+        .map_err(|refused| ContractError::new(refused.to_string()))
+}
+
 /// One form, parsed, or why it could not be. A refusal is kept too, so a
 /// Stream that is not JSON is found so once, not once per path; a Stream
 /// that could not be read is not a refusal, and is not kept.
@@ -92,7 +100,8 @@ impl<'s> Content<'s> {
             .find(|parsed| parsed.kind == kind)
             .map(|parsed| parsed.form.clone());
         let form = known.unwrap_or_else(|| {
-            let form = T::parse(self.stream)
+            let form = utf8(self.stream)
+                .and_then(T::parse)
                 .map(|parsed| Rc::new(parsed) as Rc<dyn Any>)
                 .map_err(|refused| refused.message);
             if form.is_ok() || self.stream.unread().is_none() {
