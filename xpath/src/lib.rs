@@ -106,7 +106,7 @@ impl Expression {
     fn scalar(&self, item: &Item) -> Result<ScalarValue, ContractError> {
         let text = || {
             item.string_value()
-                .map(ScalarValue::Text)
+                .map(|text| ScalarValue::Text(text.into()))
                 .map_err(|failed| ContractError::new(format!("XPath {:?}: {failed}", self.text())))
         };
         let Item::Atomic(value) = item else {
@@ -391,7 +391,7 @@ mod tests {
         for (expression, value) in writes {
             XPathLanguage
                 .compile(expression, &Namespaces::new())?
-                .write(&mut rewriting, ScalarValue::Text((*value).to_string()))?;
+                .write(&mut rewriting, ScalarValue::Text(xcore::Word::given(value)))?;
         }
         let out = rewriting.finish()?;
         Ok(String::from_utf8_lossy(out.load()?).into_owned())

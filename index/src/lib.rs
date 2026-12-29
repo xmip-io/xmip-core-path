@@ -29,7 +29,7 @@ use contract::ContractError;
 use path::{CompiledExpression, Content, Form, Namespaces, PathLanguage, Rewriting};
 use std::ops::Range;
 use stream::Stream;
-use xcore::ScalarValue;
+use xcore::{ScalarValue, Word};
 
 /// The language `index`, splitting fields on one delimiter.
 #[derive(Debug)]
@@ -135,7 +135,7 @@ impl CompiledExpression for Compiled {
             .get(self.record_at)
             .and_then(|line| text.get(line.clone()))
             .and_then(|record| record.split(self.delimiter).nth(self.field_at))
-            .map(|found| ScalarValue::Text(found.to_string())))
+            .map(|found| ScalarValue::Text(Word::given(found))))
     }
 
     /// Replace one field. A record that does not exist is refused; a field

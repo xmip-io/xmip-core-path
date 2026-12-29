@@ -48,7 +48,7 @@ pub fn scalar(value: &Value, path: &str) -> Result<ScalarValue, ContractError> {
             Some(integer) => ScalarValue::Integer(integer),
             None => ScalarValue::Decimal(number.as_f64().unwrap_or(f64::NAN)),
         },
-        Value::String(text) => ScalarValue::Text(text.clone()),
+        Value::String(text) => ScalarValue::Text(text.as_str().to_owned().into()),
         Value::Array(_) | Value::Object(_) => {
             return Err(ContractError::new(format!("{path} is not a scalar")));
         }
@@ -67,7 +67,7 @@ pub fn from_scalar(value: ScalarValue) -> Result<Value, ContractError> {
         ScalarValue::Decimal(decimal) => {
             serde_json::Number::from_f64(decimal).map_or(Value::Null, Value::Number)
         }
-        ScalarValue::Text(text) => Value::String(text),
+        ScalarValue::Text(text) => Value::String(text.into()),
         ScalarValue::Binary(_) => {
             return Err(ContractError::new("binary has no JSON form here"));
         }

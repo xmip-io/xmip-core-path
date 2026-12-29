@@ -37,7 +37,7 @@ pub use pattern::Pattern;
 
 use contract::ContractError;
 use path::{CompiledExpression, Content, Namespaces, PathLanguage, Rewriting};
-use xcore::ScalarValue;
+use xcore::{ScalarValue, Word};
 
 /// The language `regex`.
 #[derive(Debug)]
@@ -74,7 +74,7 @@ impl CompiledExpression for Compiled {
             .pattern
             .find(text)
             .and_then(|range| text.get(range))
-            .map(|found| ScalarValue::Text(found.to_string())))
+            .map(|found| ScalarValue::Text(Word::given(found))))
     }
 
     /// Replace the span the pattern names in the current text with the
