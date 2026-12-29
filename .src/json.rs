@@ -24,7 +24,7 @@ impl Form for Value {
 }
 
 impl Editable for Value {
-    const MEDIA_TYPE: &'static str = "application/json";
+    const MEDIA_TYPE: &'static str = codec::mime::JSON;
 
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         parse(bytes)
@@ -157,7 +157,7 @@ mod tests {
             finished.load().expect("the new Stream should be held"),
             br#"{"a":2}"#
         );
-        assert_eq!(finished.media_type(), Some("application/json"));
+        assert_eq!(finished.media_type(), Some(codec::mime::JSON));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use contract::ContractError;
 use std::any::Any;
 use std::fmt;
 use stream::Stream;
-use xcore::StreamId;
+use xcore::{StreamId, Word};
 
 use crate::content::utf8;
 
@@ -102,7 +102,7 @@ impl Rewriting {
             None => Ok(Stream::new(
                 self.id,
                 self.source.load()?,
-                self.source.media_type().map(str::to_string),
+                self.source.shared_media_type(),
             )
             .written_in(self.source.encoding())),
         }
@@ -111,9 +111,8 @@ impl Rewriting {
     fn written(&self, open: Box<dyn Open>) -> Result<Stream, ContractError> {
         let media_type = self
             .source
-            .media_type()
-            .unwrap_or_else(|| open.media_type())
-            .to_string();
+            .shared_media_type()
+            .unwrap_or_else(|| Word::known(open.media_type()));
         Ok(Stream::new(self.id, open.close()?, Some(media_type)).written_in(Some(Encoding::UTF_8)))
     }
 }
@@ -130,7 +129,7 @@ impl fmt::Debug for Rewriting {
 
 /// UTF-8 text, edited in place: the form the text languages write in.
 impl Editable for String {
-    const MEDIA_TYPE: &'static str = "text/plain";
+    const MEDIA_TYPE: &'static str = codec::mime::PLAIN_TEXT;
 
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         std::str::from_utf8(bytes)
@@ -152,13 +151,13 @@ mod tests {
         Stream::new(
             StreamId::new(1),
             text.as_bytes().to_vec(),
-            media_type.map(str::to_string),
+            media_type.map(Word::given),
         )
     }
 
     #[test]
     fn nothing_written_is_the_source_under_the_new_id() {
-        let finished = Rewriting::of(&stream("a", Some("text/csv")), StreamId::new(2))
+        let finished = Rewriting::of(&stream("a", Some(codec::mime::CSV)), StreamId::new(2))
             .finish()
             .expect("the rewriting should finish");
         assert_eq!(finished.id(), StreamId::new(2));
@@ -166,7 +165,7 @@ mod tests {
             finished.load().expect("the new Stream should be held"),
             b"a"
         );
-        assert_eq!(finished.media_type(), Some("text/csv"));
+        assert_eq!(finished.media_type(), Some(codec::mime::CSV));
     }
 
     #[test]
@@ -194,7 +193,7 @@ mod tests {
             finished.load().expect("the new Stream should be held"),
             br#"{"a":"y","b":1}"#
         );
-        assert_eq!(finished.media_type(), Some("application/json"));
+        assert_eq!(finished.media_type(), Some(codec::mime::JSON));
     }
 
     #[test]

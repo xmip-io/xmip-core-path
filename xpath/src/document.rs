@@ -239,7 +239,7 @@ impl Form for Document {
 }
 
 impl Editable for Document {
-    const MEDIA_TYPE: &'static str = "application/xml";
+    const MEDIA_TYPE: &'static str = codec::mime::XML;
 
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         let text = std::str::from_utf8(bytes)

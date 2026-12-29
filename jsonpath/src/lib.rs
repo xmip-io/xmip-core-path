@@ -194,7 +194,7 @@ mod tests {
         assert!(write("$[", ScalarValue::Null).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(out.id(), StreamId::new(2));
-        assert_eq!(out.media_type(), Some("application/json"));
+        assert_eq!(out.media_type(), Some(codec::mime::JSON));
         let held = out.load().expect("the new Stream should be held");
         let back: Value = serde_json::from_slice(held).expect("the new Stream should be JSON");
         assert_eq!(

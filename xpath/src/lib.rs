@@ -280,7 +280,7 @@ mod tests {
         assert!(write("/o:order/o:id", ScalarValue::Binary(vec![1])).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(out.id(), StreamId::new(2));
-        assert_eq!(out.media_type(), Some("application/xml"));
+        assert_eq!(out.media_type(), Some(codec::mime::XML));
         let back = Content::of(&out);
         let read = |p: &str| compiled(p)?.read(&back);
         assert_eq!(

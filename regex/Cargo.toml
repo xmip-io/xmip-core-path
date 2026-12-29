@@ -23,6 +23,8 @@ xcore = { workspace = true }
 regex = "1"
 
 [dev-dependencies]
+# The media types' and header fields' names, each written once; for the tests only.
+codec = { workspace = true }
 # The Stream fixture, for the tests only (ADR-0044).
 contract = { workspace = true, features = ["test-support"] }
 stream = { workspace = true }

@@ -134,7 +134,7 @@ mod tests {
         );
         let out = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(out.id(), StreamId::new(2));
-        assert_eq!(out.media_type(), Some("application/json"));
+        assert_eq!(out.media_type(), Some(codec::mime::JSON));
         let back = Content::of(&out);
         assert_eq!(
             compiled("/paid")

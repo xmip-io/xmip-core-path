@@ -145,7 +145,7 @@ mod tests {
         assert!(write(r"QTY=(\d+)", ScalarValue::Binary(vec![1])).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
         assert_eq!(out.id(), StreamId::new(2));
-        assert_eq!(out.media_type(), Some("text/plain"));
+        assert_eq!(out.media_type(), Some(codec::mime::PLAIN_TEXT));
         assert_eq!(
             out.load().expect("the new Stream should be held"),
             b"MSH|^~\\&trueORDER=A1;STATUS=closed;QTY=30\r\n"
