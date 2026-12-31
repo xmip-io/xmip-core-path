@@ -139,7 +139,7 @@ impl Expression {
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const ORDER: &str = r#"<o:order xmlns:o="urn:example:order" currency="SEK">
   <o:id>A1</o:id><o:line><o:sku>X</o:sku><o:qty>2</o:qty></o:line>
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn rewrites_element_text_and_attribute_values_into_a_new_stream() {
-        let mut rewriting = Rewriting::of(&stream(ORDER), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(ORDER), XmipStreamId::new(2));
         let mut write =
             |p: &str, v: ScalarValue| compiled(p).and_then(|c| c.write(&mut rewriting, v));
         write("//o:line[2]/o:qty", ScalarValue::Integer(9)).expect("the expression should write");
@@ -279,7 +279,7 @@ mod tests {
         assert!(write("count(//o:line)", ScalarValue::Null).is_err());
         assert!(write("/o:order/o:id", ScalarValue::Binary(vec![1])).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(out.id(), StreamId::new(2));
+        assert_eq!(out.id(), XmipStreamId::new(2));
         assert_eq!(out.media_type(), Some(codec::mime::XML));
         let back = Content::of(&out);
         let read = |p: &str| compiled(p)?.read(&back);
@@ -304,7 +304,7 @@ mod tests {
         assert!(id.read(&Content::of(&broken)).is_err());
         assert!(
             id.write(
-                &mut Rewriting::of(&broken, StreamId::new(1)),
+                &mut Rewriting::of(&broken, XmipStreamId::new(1)),
                 ScalarValue::Null
             )
             .is_err()
@@ -387,7 +387,7 @@ mod tests {
 
     /// `text` with each of `writes` put into it.
     fn rewritten(text: &str, writes: &[(&str, &str)]) -> Result<String, ContractError> {
-        let mut rewriting = Rewriting::of(&stream(text), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(text), XmipStreamId::new(2));
         for (expression, value) in writes {
             XPathLanguage
                 .compile(expression, &Namespaces::new())?

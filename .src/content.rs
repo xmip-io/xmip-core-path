@@ -11,7 +11,7 @@ use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
-use stream::Stream;
+use stream::XmipStream;
 
 /// A form a Stream is parsed into — a JSON value, an XML document, the lines
 /// of a text — defined by the technology that reads it.
@@ -20,7 +20,7 @@ pub trait Form: Sized + 'static {
     ///
     /// # Errors
     /// The Stream is not in this form.
-    fn parse(stream: &Stream) -> Result<Self, ContractError>;
+    fn parse(stream: &XmipStream) -> Result<Self, ContractError>;
 }
 
 /// `stream` as UTF-8 text, for a path or a [`Form`] that reads text: the one
@@ -28,13 +28,13 @@ pub trait Form: Sized + 'static {
 ///
 /// # Errors
 /// The Stream could not be read, or is not UTF-8; each says which.
-pub fn text(stream: &Stream) -> Result<&str, ContractError> {
+pub fn text(stream: &XmipStream) -> Result<&str, ContractError> {
     contract::text(stream)?.map_err(|error| ContractError::new(format!("not UTF-8 text: {error}")))
 }
 
 /// `stream` as every form is parsed from it: in UTF-8, whatever encoding it
-/// is in (`Stream::utf8`).
-pub(crate) fn utf8(stream: &Stream) -> Result<&Stream, ContractError> {
+/// is in (`XmipStream::utf8`).
+pub(crate) fn utf8(stream: &XmipStream) -> Result<&XmipStream, ContractError> {
     stream
         .utf8()
         .map_err(|refused| ContractError::new(refused.to_string()))
@@ -50,14 +50,14 @@ struct Parsed {
 
 /// One Stream and the forms it has been parsed into so far.
 pub struct Content<'s> {
-    stream: &'s Stream,
+    stream: &'s XmipStream,
     forms: RefCell<Vec<Parsed>>,
 }
 
 impl<'s> Content<'s> {
     /// `stream`, not parsed yet: a form is parsed when a path first asks.
     #[must_use]
-    pub const fn of(stream: &'s Stream) -> Self {
+    pub const fn of(stream: &'s XmipStream) -> Self {
         Self {
             stream,
             forms: RefCell::new(Vec::new()),
@@ -66,7 +66,7 @@ impl<'s> Content<'s> {
 
     /// The Stream itself.
     #[must_use]
-    pub const fn stream(&self) -> &'s Stream {
+    pub const fn stream(&self) -> &'s XmipStream {
         self.stream
     }
 
@@ -130,7 +130,7 @@ impl fmt::Debug for Content<'_> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     static PARSED: AtomicUsize = AtomicUsize::new(0);
 
@@ -138,7 +138,7 @@ mod tests {
     struct Length(usize);
 
     impl Form for Length {
-        fn parse(stream: &Stream) -> Result<Self, ContractError> {
+        fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
             PARSED.fetch_add(1, Ordering::Relaxed);
             if stream.is_empty() {
                 return Err(ContractError::new("empty"));
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_form_is_parsed_once_however_often_it_is_asked_for_and_so_is_a_refusal() {
-        let stream = Stream::new(StreamId::new(1), b"abc".to_vec(), None);
+        let stream = XmipStream::new(XmipStreamId::new(1), b"abc".to_vec(), None);
         let content = Content::of(&stream);
         for _ in 0..100 {
             assert_eq!(
@@ -157,7 +157,7 @@ mod tests {
                 3
             );
         }
-        let empty = Stream::new(StreamId::new(2), Vec::new(), None);
+        let empty = XmipStream::new(XmipStreamId::new(2), Vec::new(), None);
         let nothing = Content::of(&empty);
         for _ in 0..100 {
             assert_eq!(
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn text_is_borrowed_from_the_stream_and_bytes_that_are_not_text_are_refused() {
-        let stream = Stream::new(StreamId::new(1), b"order".to_vec(), None);
+        let stream = XmipStream::new(XmipStreamId::new(1), b"order".to_vec(), None);
         let text = Content::of(&stream)
             .text()
             .expect("the content should be text");
@@ -179,7 +179,7 @@ mod tests {
             text,
             stream.text().expect("the Stream should be text")
         ));
-        let bytes = Stream::new(StreamId::new(1), vec![0xff, 0xfe], None);
+        let bytes = XmipStream::new(XmipStreamId::new(1), vec![0xff, 0xfe], None);
         assert!(
             Content::of(&bytes)
                 .text()
@@ -203,7 +203,7 @@ mod tests {
     struct Whole;
 
     impl Form for Whole {
-        fn parse(stream: &Stream) -> Result<Self, ContractError> {
+        fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
             stream.load()?;
             Ok(Self)
         }
@@ -212,8 +212,8 @@ mod tests {
     #[test]
     fn a_stream_that_cannot_be_read_says_so_and_is_read_again() {
         let gone = std::sync::Arc::new(Gone(AtomicUsize::new(0)));
-        let stream = Stream::kept(
-            StreamId::new(3),
+        let stream = XmipStream::kept(
+            XmipStreamId::new(3),
             4,
             None,
             std::sync::Arc::<Gone>::clone(&gone),

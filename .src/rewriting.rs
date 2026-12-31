@@ -9,8 +9,8 @@ use codec::encoding::Encoding;
 use contract::ContractError;
 use std::any::Any;
 use std::fmt;
-use stream::Stream;
-use xcore::{StreamId, Word};
+use stream::XmipStream;
+use xcore::{Word, XmipStreamId};
 
 use crate::content::utf8;
 
@@ -50,8 +50,8 @@ impl<T: Editable> Open for T {
 
 /// A Stream being rewritten into a new one.
 pub struct Rewriting {
-    id: StreamId,
-    source: Stream,
+    id: XmipStreamId,
+    source: XmipStream,
     open: Option<Box<dyn Open>>,
 }
 
@@ -59,7 +59,7 @@ impl Rewriting {
     /// Start from `stream`; the Stream [`Rewriting::finish`] produces carries
     /// `id`. Nothing is parsed until a write asks for a form.
     #[must_use]
-    pub fn of(stream: &Stream, id: StreamId) -> Self {
+    pub fn of(stream: &XmipStream, id: XmipStreamId) -> Self {
         Self {
             id,
             source: stream.clone(),
@@ -96,10 +96,10 @@ impl Rewriting {
     ///
     /// # Errors
     /// The open form cannot be written back.
-    pub fn finish(mut self) -> Result<Stream, ContractError> {
+    pub fn finish(mut self) -> Result<XmipStream, ContractError> {
         match self.open.take() {
             Some(open) => self.written(open),
-            None => Ok(Stream::new(
+            None => Ok(XmipStream::new(
                 self.id,
                 self.source.load()?,
                 self.source.shared_media_type(),
@@ -108,12 +108,13 @@ impl Rewriting {
         }
     }
 
-    fn written(&self, open: Box<dyn Open>) -> Result<Stream, ContractError> {
+    fn written(&self, open: Box<dyn Open>) -> Result<XmipStream, ContractError> {
         let media_type = self
             .source
             .shared_media_type()
             .unwrap_or_else(|| Word::known(open.media_type()));
-        Ok(Stream::new(self.id, open.close()?, Some(media_type)).written_in(Some(Encoding::UTF_8)))
+        Ok(XmipStream::new(self.id, open.close()?, Some(media_type))
+            .written_in(Some(Encoding::UTF_8)))
     }
 }
 
@@ -147,9 +148,9 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn stream(text: &str, media_type: Option<&str>) -> Stream {
-        Stream::new(
-            StreamId::new(1),
+    fn stream(text: &str, media_type: Option<&str>) -> XmipStream {
+        XmipStream::new(
+            XmipStreamId::new(1),
             text.as_bytes().to_vec(),
             media_type.map(Word::given),
         )
@@ -157,10 +158,10 @@ mod tests {
 
     #[test]
     fn nothing_written_is_the_source_under_the_new_id() {
-        let finished = Rewriting::of(&stream("a", Some(codec::mime::CSV)), StreamId::new(2))
+        let finished = Rewriting::of(&stream("a", Some(codec::mime::CSV)), XmipStreamId::new(2))
             .finish()
             .expect("the rewriting should finish");
-        assert_eq!(finished.id(), StreamId::new(2));
+        assert_eq!(finished.id(), XmipStreamId::new(2));
         assert_eq!(
             finished.load().expect("the new Stream should be held"),
             b"a"
@@ -170,7 +171,7 @@ mod tests {
 
     #[test]
     fn writes_in_one_form_share_it_and_another_form_sees_them() {
-        let mut rewriting = Rewriting::of(&stream(r#"{"a":"x"}"#, None), StreamId::new(3));
+        let mut rewriting = Rewriting::of(&stream(r#"{"a":"x"}"#, None), XmipStreamId::new(3));
         rewriting
             .form_mut::<Value>()
             .expect("the content should open as JSON")["a"] = Value::from("y");
@@ -198,11 +199,11 @@ mod tests {
 
     #[test]
     fn content_not_in_the_form_is_refused() {
-        let mut rewriting = Rewriting::of(&stream("{nope", None), StreamId::new(1));
+        let mut rewriting = Rewriting::of(&stream("{nope", None), XmipStreamId::new(1));
         assert!(rewriting.form_mut::<Value>().is_err());
-        let bytes = Stream::new(StreamId::new(1), vec![0xff], None);
+        let bytes = XmipStream::new(XmipStreamId::new(1), vec![0xff], None);
         assert!(
-            Rewriting::of(&bytes, StreamId::new(1))
+            Rewriting::of(&bytes, XmipStreamId::new(1))
                 .form_mut::<String>()
                 .is_err()
         );

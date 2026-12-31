@@ -78,7 +78,7 @@ impl CompiledExpression for Pointer {
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const ORDER: &str = r#"{"id":"A1","paid":false,"lines":[{"sku":"X","qty":2,"price":9.5}]}"#;
 
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn rewrites_into_a_new_stream_with_the_given_id() {
-        let mut rewriting = Rewriting::of(&stream(ORDER), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(ORDER), XmipStreamId::new(2));
         compiled("/paid")
             .write(&mut rewriting, ScalarValue::Bool(true))
             .expect("the pointer should write");
@@ -133,7 +133,7 @@ mod tests {
                 .is_err()
         );
         let out = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(out.id(), StreamId::new(2));
+        assert_eq!(out.id(), XmipStreamId::new(2));
         assert_eq!(out.media_type(), Some(codec::mime::JSON));
         let back = Content::of(&out);
         assert_eq!(
@@ -154,7 +154,7 @@ mod tests {
     fn a_stream_that_is_not_json_is_refused() {
         let broken = stream("{nope");
         assert!(compiled("/id").read(&Content::of(&broken)).is_err());
-        let mut rewriting = Rewriting::of(&broken, StreamId::new(1));
+        let mut rewriting = Rewriting::of(&broken, XmipStreamId::new(1));
         assert!(
             compiled("/id")
                 .write(&mut rewriting, ScalarValue::Null)

@@ -9,7 +9,7 @@ use crate::{Editable, Form};
 use contract::ContractError;
 use serde_json::Value;
 use std::borrow::Cow;
-use stream::Stream;
+use stream::XmipStream;
 use xcore::ScalarValue;
 
 fn parse(bytes: &[u8]) -> Result<Value, ContractError> {
@@ -18,7 +18,7 @@ fn parse(bytes: &[u8]) -> Result<Value, ContractError> {
 }
 
 impl Form for Value {
-    fn parse(stream: &Stream) -> Result<Self, ContractError> {
+    fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
         parse(stream.load()?)
     }
 }
@@ -119,10 +119,10 @@ pub fn set_at_pointer(
 mod tests {
     use super::*;
     use crate::{Content, Rewriting};
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
-    fn stream(text: &str) -> Stream {
-        Stream::new(StreamId::new(1), text.as_bytes().to_vec(), None)
+    fn stream(text: &str) -> XmipStream {
+        XmipStream::new(XmipStreamId::new(1), text.as_bytes().to_vec(), None)
     }
 
     #[test]
@@ -147,12 +147,12 @@ mod tests {
 
     #[test]
     fn a_rewrite_finishes_as_a_json_stream_under_the_id_it_was_given() {
-        let mut rewriting = Rewriting::of(&stream(r#"{"a":1}"#), StreamId::new(7));
+        let mut rewriting = Rewriting::of(&stream(r#"{"a":1}"#), XmipStreamId::new(7));
         rewriting
             .form_mut::<Value>()
             .expect("the Stream should be JSON")["a"] = Value::from(2);
         let finished = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(finished.id(), StreamId::new(7));
+        assert_eq!(finished.id(), XmipStreamId::new(7));
         assert_eq!(
             finished.load().expect("the new Stream should be held"),
             br#"{"a":2}"#

@@ -100,8 +100,8 @@ impl CompiledExpression for Compiled {
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use stream::Stream;
-    use xcore::StreamId;
+    use stream::XmipStream;
+    use xcore::XmipStreamId;
 
     const RECORD: &str = "MSH|^~\\&|LAB|ORDER=A1;STATUS=open;QTY=2\r\n";
 
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn rewrites_the_span_into_a_new_stream_with_the_given_id() {
-        let mut rewriting = Rewriting::of(&stream(RECORD), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(RECORD), XmipStreamId::new(2));
         let mut write =
             |p: &str, v: ScalarValue| compiled(p).and_then(|c| c.write(&mut rewriting, v));
         write(r"STATUS=(\w+)", ScalarValue::Text("closed".into()))
@@ -144,7 +144,7 @@ mod tests {
         assert!(write(r"QTY=(\d+)", ScalarValue::Null).is_err());
         assert!(write(r"QTY=(\d+)", ScalarValue::Binary(vec![1])).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(out.id(), StreamId::new(2));
+        assert_eq!(out.id(), XmipStreamId::new(2));
         assert_eq!(out.media_type(), Some(codec::mime::PLAIN_TEXT));
         assert_eq!(
             out.load().expect("the new Stream should be held"),
@@ -154,19 +154,19 @@ mod tests {
 
     #[test]
     fn a_stream_that_is_not_text_is_refused() {
-        let bytes = Stream::new(StreamId::new(1), vec![0xff, 0xfe, b'a'], None);
+        let bytes = XmipStream::new(XmipStreamId::new(1), vec![0xff, 0xfe, b'a'], None);
         let any = compiled(".").expect("the pattern should compile");
         assert!(any.read(&Content::of(&bytes)).is_err());
         assert!(
             any.write(
-                &mut Rewriting::of(&bytes, StreamId::new(1)),
+                &mut Rewriting::of(&bytes, XmipStreamId::new(1)),
                 ScalarValue::Null
             )
             .is_err()
         );
         assert!(
             any.write(
-                &mut Rewriting::of(&bytes, StreamId::new(1)),
+                &mut Rewriting::of(&bytes, XmipStreamId::new(1)),
                 ScalarValue::Text("x".into())
             )
             .is_err()

@@ -14,7 +14,7 @@ path = ".src/lib.rs"
 contract = { workspace = true }
 codec = { workspace = true }
 # The Stream a path's content is parsed from once and a rewrite produces
-# (content.rs, rewriting.rs), the StreamId it carries, and the JSON document
+# (content.rs, rewriting.rs), the XmipStreamId it carries, and the JSON document
 # the JSON path technologies share (json.rs, ADR-0044).
 stream = { workspace = true }
 xcore = { workspace = true }

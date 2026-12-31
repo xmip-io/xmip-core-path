@@ -28,7 +28,7 @@
 use contract::ContractError;
 use path::{CompiledExpression, Content, Form, Namespaces, PathLanguage, Rewriting};
 use std::ops::Range;
-use stream::Stream;
+use stream::XmipStream;
 use xcore::{ScalarValue, Word};
 
 /// The language `index`, splitting fields on one delimiter.
@@ -111,7 +111,7 @@ fn line_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
 struct Lines(Vec<Range<usize>>);
 
 impl Form for Lines {
-    fn parse(stream: &Stream) -> Result<Self, ContractError> {
+    fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
         let text = path::text(stream)?;
         Ok(Self(line_ranges(text).collect()))
     }
@@ -187,7 +187,7 @@ fn lexical(value: &ScalarValue, delimiter: char) -> Result<String, ContractError
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const ORDERS: &str = "id,customer,total\nA1,EXAMPLE,15.00\r\nA2,PARTY-X,0.99\n";
 
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn rewrites_a_field_into_a_new_stream() {
-        let mut rewriting = Rewriting::of(&stream(ORDERS), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(ORDERS), XmipStreamId::new(2));
         let mut write =
             |p: &str, v: ScalarValue| compiled(p).and_then(|c| c.write(&mut rewriting, v));
         write("2/3", ScalarValue::Decimal(16.5)).expect("the index should write");
@@ -240,7 +240,7 @@ mod tests {
         assert!(write("1/1", ScalarValue::Text("a,b".into())).is_err());
         assert!(write("1/1", ScalarValue::Binary(vec![1])).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(out.id(), StreamId::new(2));
+        assert_eq!(out.id(), XmipStreamId::new(2));
         let held = out.load().expect("the new Stream should be held");
         let text = std::str::from_utf8(held).expect("the new Stream should be text");
         assert_eq!(

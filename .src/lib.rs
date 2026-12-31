@@ -205,8 +205,8 @@ impl fmt::Debug for PathEngine {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use stream::Stream;
-    use xcore::StreamId;
+    use stream::XmipStream;
+    use xcore::XmipStreamId;
 
     /// A language whose expression is a JSON object's member name, counting
     /// how often it compiles.
@@ -293,8 +293,8 @@ mod tests {
             .compile(&Path::new("member", "id"))
             .expect("the path should compile");
         for number in 0..1000 {
-            let stream = Stream::new(
-                StreamId::new(1),
+            let stream = XmipStream::new(
+                XmipStreamId::new(1),
                 format!(r#"{{"id":{number}}}"#).into_bytes(),
                 None,
             );
@@ -314,8 +314,8 @@ mod tests {
         let compiled = engine
             .compile(&Path::new("member", "id"))
             .expect("the path should compile");
-        let stream = Stream::new(StreamId::new(1), br#"{"id":1}"#.to_vec(), None);
-        let mut rewriting = Rewriting::of(&stream, StreamId::new(2));
+        let stream = XmipStream::new(XmipStreamId::new(1), br#"{"id":1}"#.to_vec(), None);
+        let mut rewriting = Rewriting::of(&stream, XmipStreamId::new(2));
         compiled
             .write(&mut rewriting, ScalarValue::Integer(2))
             .expect("the value should be written");

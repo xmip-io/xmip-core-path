@@ -99,7 +99,7 @@ impl CompiledExpression for Compiled {
 mod tests {
     use super::*;
     use contract::fixture::stream;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
 
     const ORDER: &str = concat!(
         r#"{"id":"A1","paid":false,"headers":{"x-ref":"R"},"#,
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn rewrites_into_a_new_stream_with_the_given_id() {
-        let mut rewriting = Rewriting::of(&stream(ORDER), StreamId::new(2));
+        let mut rewriting = Rewriting::of(&stream(ORDER), XmipStreamId::new(2));
         let mut write =
             |p: &str, v: ScalarValue| compiled(p).and_then(|c| c.write(&mut rewriting, v));
         write("paid", ScalarValue::Bool(true)).expect("the selector should write");
@@ -166,7 +166,7 @@ mod tests {
         assert!(write("id", ScalarValue::Binary(vec![1])).is_err());
         assert!(write("", ScalarValue::Null).is_err());
         let out = rewriting.finish().expect("the rewriting should finish");
-        assert_eq!(out.id(), StreamId::new(2));
+        assert_eq!(out.id(), XmipStreamId::new(2));
         assert_eq!(out.media_type(), Some(codec::mime::JSON));
         let held = out.load().expect("the new Stream should be held");
         let back: Value = serde_json::from_slice(held).expect("the new Stream should be JSON");
@@ -189,7 +189,7 @@ mod tests {
         assert!(id.read(&Content::of(&broken)).is_err());
         assert!(
             id.write(
-                &mut Rewriting::of(&broken, StreamId::new(1)),
+                &mut Rewriting::of(&broken, XmipStreamId::new(1)),
                 ScalarValue::Null
             )
             .is_err()
