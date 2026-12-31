@@ -11,7 +11,7 @@ use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
-use stream::XmipStream;
+use stream::BaseStream;
 
 /// A form a Stream is parsed into — a JSON value, an XML document, the lines
 /// of a text — defined by the technology that reads it.
@@ -20,7 +20,7 @@ pub trait Form: Sized + 'static {
     ///
     /// # Errors
     /// The Stream is not in this form.
-    fn parse(stream: &XmipStream) -> Result<Self, ContractError>;
+    fn parse(stream: &BaseStream) -> Result<Self, ContractError>;
 }
 
 /// `stream` as UTF-8 text, for a path or a [`Form`] that reads text: the one
@@ -28,13 +28,13 @@ pub trait Form: Sized + 'static {
 ///
 /// # Errors
 /// The Stream could not be read, or is not UTF-8; each says which.
-pub fn text(stream: &XmipStream) -> Result<&str, ContractError> {
+pub fn text(stream: &BaseStream) -> Result<&str, ContractError> {
     contract::text(stream)?.map_err(|error| ContractError::new(format!("not UTF-8 text: {error}")))
 }
 
 /// `stream` as every form is parsed from it: in UTF-8, whatever encoding it
 /// is in (`XmipStream::utf8`).
-pub(crate) fn utf8(stream: &XmipStream) -> Result<&XmipStream, ContractError> {
+pub(crate) fn utf8(stream: &BaseStream) -> Result<&BaseStream, ContractError> {
     stream
         .utf8()
         .map_err(|refused| ContractError::new(refused.to_string()))
@@ -50,14 +50,14 @@ struct Parsed {
 
 /// One Stream and the forms it has been parsed into so far.
 pub struct Content<'s> {
-    stream: &'s XmipStream,
+    stream: &'s BaseStream,
     forms: RefCell<Vec<Parsed>>,
 }
 
 impl<'s> Content<'s> {
     /// `stream`, not parsed yet: a form is parsed when a path first asks.
     #[must_use]
-    pub const fn of(stream: &'s XmipStream) -> Self {
+    pub const fn of(stream: &'s BaseStream) -> Self {
         Self {
             stream,
             forms: RefCell::new(Vec::new()),
@@ -66,7 +66,7 @@ impl<'s> Content<'s> {
 
     /// The Stream itself.
     #[must_use]
-    pub const fn stream(&self) -> &'s XmipStream {
+    pub const fn stream(&self) -> &'s BaseStream {
         self.stream
     }
 
@@ -130,6 +130,7 @@ impl fmt::Debug for Content<'_> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use stream::XmipStream;
     use xcore::XmipStreamId;
 
     static PARSED: AtomicUsize = AtomicUsize::new(0);
@@ -138,7 +139,7 @@ mod tests {
     struct Length(usize);
 
     impl Form for Length {
-        fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
+        fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
             PARSED.fetch_add(1, Ordering::Relaxed);
             if stream.is_empty() {
                 return Err(ContractError::new("empty"));
@@ -166,7 +167,7 @@ mod tests {
             );
         }
         assert_eq!(PARSED.load(Ordering::Relaxed), 2);
-        assert!(std::ptr::eq(content.stream(), &raw const stream));
+        assert!(std::ptr::eq(content.stream(), stream.base()));
     }
 
     #[test]
@@ -203,7 +204,7 @@ mod tests {
     struct Whole;
 
     impl Form for Whole {
-        fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
+        fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
             stream.load()?;
             Ok(Self)
         }

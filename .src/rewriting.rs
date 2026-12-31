@@ -9,7 +9,7 @@ use codec::encoding::Encoding;
 use contract::ContractError;
 use std::any::Any;
 use std::fmt;
-use stream::XmipStream;
+use stream::{BaseStream, XmipStream};
 use xcore::{Word, XmipStreamId};
 
 use crate::content::utf8;
@@ -51,7 +51,8 @@ impl<T: Editable> Open for T {
 /// A Stream being rewritten into a new one.
 pub struct Rewriting {
     id: XmipStreamId,
-    source: XmipStream,
+    previous: XmipStreamId,
+    source: BaseStream,
     open: Option<Box<dyn Open>>,
 }
 
@@ -62,7 +63,8 @@ impl Rewriting {
     pub fn of(stream: &XmipStream, id: XmipStreamId) -> Self {
         Self {
             id,
-            source: stream.clone(),
+            previous: stream.id(),
+            source: stream.base().clone(),
             open: None,
         }
     }
@@ -90,31 +92,27 @@ impl Rewriting {
             .ok_or_else(|| ContractError::new("the open form is kept under another type"))
     }
 
-    /// The rewritten content as a Stream under the id it was given, in the
+    /// The rewritten content as a Stream under the id it was given, naming the
+    /// one it was made from and sharing its bytes where nothing was written, in the
     /// source's media type, or the form's when the source named none, and in
     /// UTF-8 where anything was written.
     ///
     /// # Errors
     /// The open form cannot be written back.
     pub fn finish(mut self) -> Result<XmipStream, ContractError> {
-        match self.open.take() {
+        let base = match self.open.take() {
             Some(open) => self.written(open),
-            None => Ok(XmipStream::new(
-                self.id,
-                self.source.load()?,
-                self.source.shared_media_type(),
-            )
-            .written_in(self.source.encoding())),
-        }
+            None => Ok(self.source),
+        };
+        Ok(XmipStream::of(self.id, Some(self.previous), base?))
     }
 
-    fn written(&self, open: Box<dyn Open>) -> Result<XmipStream, ContractError> {
+    fn written(&self, open: Box<dyn Open>) -> Result<BaseStream, ContractError> {
         let media_type = self
             .source
             .shared_media_type()
             .unwrap_or_else(|| Word::known(open.media_type()));
-        Ok(XmipStream::new(self.id, open.close()?, Some(media_type))
-            .written_in(Some(Encoding::UTF_8)))
+        Ok(BaseStream::new(open.close()?, Some(media_type)).written_in(Some(Encoding::UTF_8)))
     }
 }
 
@@ -122,6 +120,7 @@ impl fmt::Debug for Rewriting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Rewriting")
             .field("id", &self.id)
+            .field("previous", &self.previous)
             .field("source", &self.source)
             .field("open", &self.open.as_ref().map(|open| open.media_type()))
             .finish()

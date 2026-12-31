@@ -18,7 +18,7 @@ use std::ops::Range;
 use codec::xml::{model, tree};
 use contract::ContractError;
 use path::{Editable, Form};
-use stream::XmipStream;
+use stream::BaseStream;
 use xml_engine::{Axis, Node, NodeKind};
 
 /// An XML document, read once, for expressions to read and write. Its own
@@ -233,7 +233,7 @@ fn names_another_encoding(text: &str) -> bool {
 }
 
 impl Form for Document {
-    fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
+    fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
         Self::parse(path::text(stream)?)
     }
 }

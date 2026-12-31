@@ -9,7 +9,7 @@ use crate::{Editable, Form};
 use contract::ContractError;
 use serde_json::Value;
 use std::borrow::Cow;
-use stream::XmipStream;
+use stream::BaseStream;
 use xcore::ScalarValue;
 
 fn parse(bytes: &[u8]) -> Result<Value, ContractError> {
@@ -18,7 +18,7 @@ fn parse(bytes: &[u8]) -> Result<Value, ContractError> {
 }
 
 impl Form for Value {
-    fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
+    fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
         parse(stream.load()?)
     }
 }
@@ -119,6 +119,7 @@ pub fn set_at_pointer(
 mod tests {
     use super::*;
     use crate::{Content, Rewriting};
+    use stream::XmipStream;
     use xcore::XmipStreamId;
 
     fn stream(text: &str) -> XmipStream {

@@ -28,7 +28,7 @@
 use contract::ContractError;
 use path::{CompiledExpression, Content, Form, Namespaces, PathLanguage, Rewriting};
 use std::ops::Range;
-use stream::XmipStream;
+use stream::BaseStream;
 use xcore::{ScalarValue, Word};
 
 /// The language `index`, splitting fields on one delimiter.
@@ -111,7 +111,7 @@ fn line_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
 struct Lines(Vec<Range<usize>>);
 
 impl Form for Lines {
-    fn parse(stream: &XmipStream) -> Result<Self, ContractError> {
+    fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
         let text = path::text(stream)?;
         Ok(Self(line_ranges(text).collect()))
     }
