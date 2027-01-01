@@ -112,7 +112,9 @@ impl Rewriting {
             .source
             .shared_media_type()
             .unwrap_or_else(|| Word::known(open.media_type()));
-        Ok(BaseStream::new(open.close()?, Some(media_type)).written_in(Some(Encoding::UTF_8)))
+        Ok(BaseStream::new(open.close()?, Some(media_type))
+            .written_in(Some(Encoding::UTF_8))
+            .with_context_of(&self.source))
     }
 }
 
