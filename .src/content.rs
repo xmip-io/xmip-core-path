@@ -1,7 +1,7 @@
 //! The content a compiled path reads: one Stream, parsed into each form a
-//! language asks for once, however many paths read it. `content:dot:a` and
-//! `content:jsonpath:$.b` over one Message share one JSON parse; an `XPath`
-//! read beside them parses the XML once more, and no more than once.
+//! language asks for once, however many paths read it. `message.dot("a")`
+//! and `message.jsonpath("$.b")` over one Message share one JSON parse; an
+//! `XPath` read beside them parses the XML once more, and no more than once.
 //!
 //! A `Content` lives for one Message on one thread. The forms it holds are
 //! the technologies' own types; this knows none of them.
