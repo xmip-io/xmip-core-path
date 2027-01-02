@@ -4,7 +4,8 @@ The `xpath` path technology, a technology of
 [xmip-core-path](https://github.com/xmip-io/xmip-core-path). It carries
 `XPathLanguage`, the `PathLanguage` for the language `xpath`: an expression is
 compiled once, with configuration, and every thread evaluates that one; the
-document is read once per Message, and a rewrite reads once.
+document is read once per Message, by the Contract, the paths and the stylesheet
+together, and a rewrite reads once.
 
 It is XPath 3.1: an expression that selects nodes
 yields the first node's string value, one that computes its number, boolean

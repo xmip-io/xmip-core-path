@@ -26,7 +26,9 @@ through `json`, the text languages borrow the Stream's own text — and writes t
 ADR-0013's new Stream. Two forms in one rewrite close the first before the
 second opens, so a later write sees an earlier one. The tests hold it: a
 path compiled once reads a thousand Messages without compiling again, and a
-form is parsed once however often it is asked for.
+form is parsed once however often it is asked for. The form is kept beside the
+Xmip Stream (`BaseStream::form`), so what a Contract parsed to judge a Xmip Message is what
+a path reads, and what a path parsed is what a stylesheet transforms.
 
 A Path addresses; it does not parse, serialize or evaluate a Contract. The
 representation technologies materialize content, this addresses it, and a

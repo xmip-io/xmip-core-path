@@ -25,6 +25,15 @@ pub trait Editable: Sized + 'static {
     /// The bytes are not in this form.
     fn open(bytes: &[u8]) -> Result<Self, ContractError>;
 
+    /// `stream`, opened for editing, by what it has been parsed into already
+    /// where the form can start from that.
+    ///
+    /// # Errors
+    /// As [`Editable::open`], and where the Stream could not be read.
+    fn of(stream: &BaseStream) -> Result<Self, ContractError> {
+        Self::open(stream.load()?)
+    }
+
     /// The edited content as bytes.
     ///
     /// # Errors
@@ -84,7 +93,7 @@ impl Rewriting {
             if let Some(open) = self.open.take() {
                 self.source = self.written(open)?;
             }
-            self.open = Some(Box::new(T::open(utf8(&self.source)?.load()?)?));
+            self.open = Some(Box::new(T::of(utf8(&self.source)?)?));
         }
         self.open
             .as_deref_mut()

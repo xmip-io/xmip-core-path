@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use codec::xml::{model, tree};
 use contract::ContractError;
@@ -24,7 +25,7 @@ use xml_engine::{Axis, Node, NodeKind};
 /// An XML document, read once, for expressions to read and write. Its own
 /// prefixes bind nothing an expression reads.
 pub struct Document {
-    read: xml_engine::Document,
+    read: Arc<xml_engine::Document>,
     /// The text and what is written into it, where it is rewritten.
     rewrite: Option<Rewrite>,
 }
@@ -36,8 +37,26 @@ impl Document {
     /// The text is not a well-formed XML document the estate reads.
     pub fn parse(text: &str) -> Result<Self, ContractError> {
         Ok(Self {
-            read: model::sent(text).map_err(|refused| not_well_formed(&refused))?,
+            read: Arc::new(model::sent(text).map_err(|refused| not_well_formed(&refused))?),
             rewrite: None,
+        })
+    }
+
+    /// The model of `stream`, whose text is `text`: the one a Contract held
+    /// it by or a stylesheet reads, where one of them parsed it.
+    fn model(stream: &BaseStream, text: &str) -> Result<Arc<xml_engine::Document>, ContractError> {
+        stream
+            .form(|_| model::sent(text))
+            .map_err(|refused| not_well_formed(&refused))
+    }
+
+    /// `text` to be written into, its model `read`.
+    fn rewritten(text: &str, read: Arc<xml_engine::Document>) -> Result<Self, ContractError> {
+        let source = tree::Document::parse_owned(text.to_string(), &tree::Options::default())
+            .map_err(|refused| not_well_formed(&refused))?;
+        Ok(Self {
+            read,
+            rewrite: Some(Rewrite::of(source)),
         })
     }
 
@@ -234,7 +253,10 @@ fn names_another_encoding(text: &str) -> bool {
 
 impl Form for Document {
     fn parse(stream: &BaseStream) -> Result<Self, ContractError> {
-        Self::parse(path::text(stream)?)
+        Ok(Self {
+            read: Self::model(stream, path::text(stream)?)?,
+            rewrite: None,
+        })
     }
 }
 
@@ -244,12 +266,13 @@ impl Editable for Document {
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         let text = std::str::from_utf8(bytes)
             .map_err(|error| ContractError::new(format!("not UTF-8 text: {error}")))?;
-        let source = tree::Document::parse_owned(text.to_string(), &tree::Options::default())
-            .map_err(|refused| not_well_formed(&refused))?;
-        Ok(Self {
-            read: model::sent(text).map_err(|refused| not_well_formed(&refused))?,
-            rewrite: Some(Rewrite::of(source)),
-        })
+        let Self { read, .. } = Self::parse(text)?;
+        Self::rewritten(text, read)
+    }
+
+    fn of(stream: &BaseStream) -> Result<Self, ContractError> {
+        let text = path::text(stream)?;
+        Self::rewritten(text, Self::model(stream, text)?)
     }
 
     fn into_bytes(self) -> Result<Vec<u8>, ContractError> {

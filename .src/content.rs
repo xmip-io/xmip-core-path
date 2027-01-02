@@ -3,19 +3,21 @@
 //! and `message.jsonpath("$.b")` over one Message share one JSON parse; an
 //! `XPath` read beside them parses the XML once more, and no more than once.
 //!
-//! A `Content` lives for one Message on one thread. The forms it holds are
-//! the technologies' own types; this knows none of them.
+//! The forms are kept by the Stream itself, for as long as a `Content` or a
+//! step before it holds them (`BaseStream::keep_forms`), so what a Contract
+//! parsed is what a path reads. They are the technologies' own types; this
+//! knows none of them.
 
 use contract::ContractError;
-use std::any::{Any, TypeId};
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::OnceCell;
 use std::fmt;
-use std::rc::Rc;
-use stream::BaseStream;
+use std::sync::Arc;
+use stream::{BaseStream, KeptForms};
 
 /// A form a Stream is parsed into — a JSON value, an XML document, the lines
 /// of a text — defined by the technology that reads it.
-pub trait Form: Sized + 'static {
+pub trait Form: Any + Send + Sync + Sized {
     /// `stream`, parsed.
     ///
     /// # Errors
@@ -40,18 +42,10 @@ pub(crate) fn utf8(stream: &BaseStream) -> Result<&BaseStream, ContractError> {
         .map_err(|refused| ContractError::new(refused.to_string()))
 }
 
-/// One form, parsed, or why it could not be. A refusal is kept too, so a
-/// Stream that is not JSON is found so once, not once per path; a Stream
-/// that could not be read is not a refusal, and is not kept.
-struct Parsed {
-    kind: TypeId,
-    form: Result<Rc<dyn Any>, String>,
-}
-
-/// One Stream and the forms it has been parsed into so far.
+/// One Stream, and the forms it has been parsed into so far.
 pub struct Content<'s> {
     stream: &'s BaseStream,
-    forms: RefCell<Vec<Parsed>>,
+    kept: OnceCell<KeptForms>,
 }
 
 impl<'s> Content<'s> {
@@ -60,7 +54,7 @@ impl<'s> Content<'s> {
     pub const fn of(stream: &'s BaseStream) -> Self {
         Self {
             stream,
-            forms: RefCell::new(Vec::new()),
+            kept: OnceCell::new(),
         }
     }
 
@@ -86,35 +80,12 @@ impl<'s> Content<'s> {
     /// The Stream is not in the form `T`; the same refusal every time. A
     /// Stream that could not be read is not kept as a refusal: the next call
     /// reads it again.
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "a downcast refused gives back only the form, which says nothing the \
-                  refusal does not"
-    )]
-    pub fn form<T: Form>(&self) -> Result<Rc<T>, ContractError> {
-        let kind = TypeId::of::<T>();
-        let known = self
-            .forms
-            .borrow()
-            .iter()
-            .find(|parsed| parsed.kind == kind)
-            .map(|parsed| parsed.form.clone());
-        let form = known.unwrap_or_else(|| {
-            let form = utf8(self.stream)
-                .and_then(T::parse)
-                .map(|parsed| Rc::new(parsed) as Rc<dyn Any>)
-                .map_err(|refused| refused.message);
-            if form.is_ok() || self.stream.unread().is_none() {
-                self.forms.borrow_mut().push(Parsed {
-                    kind,
-                    form: form.clone(),
-                });
-            }
-            form
-        });
-        form.map_err(ContractError::new)?
-            .downcast::<T>()
-            .map_err(|_| ContractError::new("a parsed form is kept under another type"))
+    pub fn form<T: Form>(&self) -> Result<Arc<T>, ContractError> {
+        let stream = utf8(self.stream)?;
+        self.kept.get_or_init(|| stream.keep_forms());
+        stream
+            .form(T::parse)
+            .map_err(|refused| ContractError::new(refused.message.clone()))
     }
 }
 
@@ -212,13 +183,8 @@ mod tests {
 
     #[test]
     fn a_stream_that_cannot_be_read_says_so_and_is_read_again() {
-        let gone = std::sync::Arc::new(Gone(AtomicUsize::new(0)));
-        let stream = XmipStream::kept(
-            XmipStreamId::new(3),
-            4,
-            None,
-            std::sync::Arc::<Gone>::clone(&gone),
-        );
+        let gone = Arc::new(Gone(AtomicUsize::new(0)));
+        let stream = XmipStream::kept(XmipStreamId::new(3), 4, None, Arc::<Gone>::clone(&gone));
         let content = Content::of(&stream);
         let refused = content.text().expect_err("a Stream gone should not read");
         assert!(refused.message.contains("no chunk"), "{refused}");

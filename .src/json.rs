@@ -9,6 +9,7 @@ use crate::{Editable, Form};
 use contract::ContractError;
 use serde_json::Value;
 use std::borrow::Cow;
+use std::sync::Arc;
 use stream::BaseStream;
 use xcore::ScalarValue;
 
@@ -25,6 +26,15 @@ impl Form for Value {
 
 impl Editable for Value {
     const MEDIA_TYPE: &'static str = codec::mime::JSON;
+
+    /// What the steps before it read, where they did: the Stream it rewrites
+    /// is read no more, so the value is changed and not a copy of it.
+    fn of(stream: &BaseStream) -> Result<Self, ContractError> {
+        match stream.take_form::<Self>() {
+            Some(read) => Ok(Arc::unwrap_or_clone(read)),
+            None => Self::open(stream.load()?),
+        }
+    }
 
     fn open(bytes: &[u8]) -> Result<Self, ContractError> {
         parse(bytes)
@@ -132,7 +142,7 @@ mod tests {
         let content = Content::of(&order);
         let first = content.form::<Value>().expect("the Stream should be JSON");
         assert_eq!(first["a"], 1);
-        assert!(std::rc::Rc::ptr_eq(
+        assert!(Arc::ptr_eq(
             &first,
             &content.form::<Value>().expect("the Stream should be JSON")
         ));
