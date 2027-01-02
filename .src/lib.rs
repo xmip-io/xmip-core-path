@@ -174,15 +174,10 @@ impl PathEngine {
             .iter()
             .find(|language| language.language() == path.language)
             .ok_or_else(|| {
-                let loaded: Vec<&str> = self.languages().collect();
                 ContractError::new(format!(
                     "{} is not a path language loaded here; the languages are {}",
                     path.language,
-                    if loaded.is_empty() {
-                        "none".to_string()
-                    } else {
-                        loaded.join(", ")
-                    }
+                    xcore::listed(self.languages())
                 ))
             })?;
         Ok(CompiledPath {
